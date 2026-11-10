@@ -1802,7 +1802,7 @@ fn config_set(
         });
 
     for part in parts {
-        match part.split_once(|c| matches!(c, '=' | '(')) {
+        match part.split_once(['=', '(']) {
             Some((key, mut value)) => {
                 // This isn’t very correct, but for now it’s a good way to check
                 // if the syntax is `key=value` or `fn(value)`. No value should
