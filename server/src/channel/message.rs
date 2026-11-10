@@ -6,7 +6,7 @@
 
 use std::io::Write;
 use std::net::TcpStream;
-use std::str::{self, SplitWhitespace};
+use std::str::{self, SplitAsciiWhitespace};
 use std::time::Instant;
 
 use sonic::Executor;
@@ -167,9 +167,9 @@ pub trait ChannelMessageMode {
 }
 
 impl ChannelMessage {
-    fn extract(message: &str) -> (String, SplitWhitespace<'_>) {
+    fn extract(message: &str) -> (String, SplitAsciiWhitespace<'_>) {
         // Extract command name and arguments
-        let mut parts = message.split_whitespace();
+        let mut parts = message.split_ascii_whitespace();
         let command = parts.next().unwrap_or("").to_ascii_uppercase();
 
         tracing::trace!("Will dispatch search command: {command}");

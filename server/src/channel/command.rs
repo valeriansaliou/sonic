@@ -13,7 +13,7 @@ use sonic::lexer::to_rework::TokenLexerMode;
 use sonic::store::StoreItemBuilder;
 use std::fmt;
 use std::path::Path;
-use std::str::{self, SplitWhitespace};
+use std::str::{self, SplitAsciiWhitespace};
 use std::sync::LazyLock;
 use std::vec::Vec;
 
@@ -132,14 +132,14 @@ impl ChannelCommandResponse {
 }
 
 impl ChannelCommandBase {
-    pub fn dispatch_ping(mut parts: SplitWhitespace) -> ChannelResult {
+    pub fn dispatch_ping(mut parts: SplitAsciiWhitespace) -> ChannelResult {
         match parts.next() {
             None => Ok(vec![ChannelCommandResponse::Pong]),
             _ => Err(ChannelCommandError::InvalidFormat("PING")),
         }
     }
 
-    pub fn dispatch_quit(mut parts: SplitWhitespace) -> ChannelResult {
+    pub fn dispatch_quit(mut parts: SplitAsciiWhitespace) -> ChannelResult {
         match parts.next() {
             None => Ok(vec![ChannelCommandResponse::Ended("quit")]),
             _ => Err(ChannelCommandError::InvalidFormat("QUIT")),
@@ -147,7 +147,7 @@ impl ChannelCommandBase {
     }
 
     pub fn generic_dispatch_help(
-        mut parts: SplitWhitespace,
+        mut parts: SplitAsciiWhitespace,
         manuals: &HashMap<&str, Vec<&str>>,
     ) -> ChannelResult {
         match (parts.next(), parts.next()) {
@@ -386,7 +386,7 @@ impl ChannelCommandBase {
 
 impl ChannelCommandSearch {
     pub fn dispatch_query(
-        mut parts: SplitWhitespace,
+        mut parts: SplitAsciiWhitespace,
         ctx: &ChannelMessageModeSearch,
     ) -> ChannelResult {
         match (
@@ -513,7 +513,7 @@ impl ChannelCommandSearch {
     }
 
     pub fn dispatch_suggest(
-        mut parts: SplitWhitespace,
+        mut parts: SplitAsciiWhitespace,
         ctx: &ChannelMessageModeSearch,
     ) -> ChannelResult {
         match (
@@ -588,7 +588,7 @@ impl ChannelCommandSearch {
     }
 
     pub fn dispatch_list(
-        mut parts: SplitWhitespace,
+        mut parts: SplitAsciiWhitespace,
         ctx: &ChannelMessageModeSearch,
     ) -> ChannelResult {
         match (parts.next(), parts.next()) {
@@ -647,7 +647,10 @@ impl ChannelCommandSearch {
         }
     }
 
-    pub fn dispatch_help(parts: SplitWhitespace, _ctx: &ChannelMessageModeSearch) -> ChannelResult {
+    pub fn dispatch_help(
+        parts: SplitAsciiWhitespace,
+        _ctx: &ChannelMessageModeSearch,
+    ) -> ChannelResult {
         ChannelCommandBase::generic_dispatch_help(parts, &*MANUAL_MODE_SEARCH)
     }
 
@@ -807,7 +810,7 @@ impl ChannelCommandSearch {
 
 impl ChannelCommandIngest {
     pub fn dispatch_push(
-        mut parts: SplitWhitespace,
+        mut parts: SplitAsciiWhitespace,
         ctx: &ChannelMessageModeIngest,
     ) -> ChannelResult {
         let invalid_format = || {
@@ -897,12 +900,15 @@ impl ChannelCommandIngest {
         })
     }
 
-    pub fn dispatch_pop(_parts: SplitWhitespace, _ctx: &ChannelMessageModeIngest) -> ChannelResult {
+    pub fn dispatch_pop(
+        _parts: SplitAsciiWhitespace,
+        _ctx: &ChannelMessageModeIngest,
+    ) -> ChannelResult {
         Err(ChannelCommandError::Unsupported)
     }
 
     pub fn dispatch_count(
-        mut parts: SplitWhitespace,
+        mut parts: SplitAsciiWhitespace,
         ctx: &ChannelMessageModeIngest,
     ) -> ChannelResult {
         match (parts.next(), parts.next(), parts.next(), parts.next()) {
@@ -959,7 +965,7 @@ impl ChannelCommandIngest {
     }
 
     pub fn dispatch_countc(
-        mut parts: SplitWhitespace,
+        mut parts: SplitAsciiWhitespace,
         ctx: &ChannelMessageModeIngest,
     ) -> ChannelResult {
         match (parts.next(), parts.next()) {
@@ -981,7 +987,7 @@ impl ChannelCommandIngest {
     }
 
     pub fn dispatch_countb(
-        mut parts: SplitWhitespace,
+        mut parts: SplitAsciiWhitespace,
         ctx: &ChannelMessageModeIngest,
     ) -> ChannelResult {
         match (parts.next(), parts.next(), parts.next()) {
@@ -1005,7 +1011,7 @@ impl ChannelCommandIngest {
     }
 
     pub fn dispatch_counto(
-        mut parts: SplitWhitespace,
+        mut parts: SplitAsciiWhitespace,
         ctx: &ChannelMessageModeIngest,
     ) -> ChannelResult {
         match (parts.next(), parts.next(), parts.next(), parts.next()) {
@@ -1036,7 +1042,7 @@ impl ChannelCommandIngest {
     }
 
     pub fn dispatch_flushc(
-        mut parts: SplitWhitespace,
+        mut parts: SplitAsciiWhitespace,
         ctx: &ChannelMessageModeIngest,
     ) -> ChannelResult {
         match (parts.next(), parts.next()) {
@@ -1058,7 +1064,7 @@ impl ChannelCommandIngest {
     }
 
     pub fn dispatch_flushb(
-        mut parts: SplitWhitespace,
+        mut parts: SplitAsciiWhitespace,
         ctx: &ChannelMessageModeIngest,
     ) -> ChannelResult {
         match (parts.next(), parts.next(), parts.next()) {
@@ -1082,7 +1088,7 @@ impl ChannelCommandIngest {
     }
 
     pub fn dispatch_flusho(
-        mut parts: SplitWhitespace,
+        mut parts: SplitAsciiWhitespace,
         ctx: &ChannelMessageModeIngest,
     ) -> ChannelResult {
         match (parts.next(), parts.next(), parts.next(), parts.next()) {
@@ -1113,7 +1119,7 @@ impl ChannelCommandIngest {
     }
 
     pub fn dispatch_flushf(
-        mut parts: SplitWhitespace,
+        mut parts: SplitAsciiWhitespace,
         ctx: &ChannelMessageModeIngest,
     ) -> ChannelResult {
         match (
@@ -1150,7 +1156,10 @@ impl ChannelCommandIngest {
         }
     }
 
-    pub fn dispatch_help(parts: SplitWhitespace, _ctx: &ChannelMessageModeIngest) -> ChannelResult {
+    pub fn dispatch_help(
+        parts: SplitAsciiWhitespace,
+        _ctx: &ChannelMessageModeIngest,
+    ) -> ChannelResult {
         ChannelCommandBase::generic_dispatch_help(parts, &*MANUAL_MODE_INGEST)
     }
 
@@ -1219,7 +1228,7 @@ impl ChannelCommandIngest {
 
 impl ChannelCommandControl {
     pub fn dispatch_trigger(
-        mut parts: SplitWhitespace,
+        mut parts: SplitAsciiWhitespace,
         ctx: &ChannelMessageModeControl,
     ) -> ChannelResult {
         match (parts.next(), parts.next(), parts.next()) {
@@ -1358,7 +1367,7 @@ impl ChannelCommandControl {
     }
 
     pub fn dispatch_info(
-        mut parts: SplitWhitespace,
+        mut parts: SplitAsciiWhitespace,
         ctx: &ChannelMessageModeControl,
     ) -> ChannelResult {
         match parts.next() {
@@ -1389,7 +1398,7 @@ impl ChannelCommandControl {
 
     #[cfg(feature = "experimental-api")]
     pub fn dispatch_info_reset(
-        mut parts: SplitWhitespace,
+        mut parts: SplitAsciiWhitespace,
         ctx: &ChannelMessageModeControl,
     ) -> ChannelResult {
         match parts.next() {
@@ -1404,7 +1413,7 @@ impl ChannelCommandControl {
 
     #[cfg(feature = "experimental-api")]
     pub fn dispatch_config(
-        mut parts: SplitWhitespace,
+        mut parts: SplitAsciiWhitespace,
         ctx: &ChannelMessageModeControl,
     ) -> ChannelResult {
         const FORMAT: &str = "CONFIG <collection> (SET <key=value>...|RESET [key]...)";
@@ -1429,7 +1438,7 @@ impl ChannelCommandControl {
     }
 
     pub fn dispatch_help(
-        parts: SplitWhitespace,
+        parts: SplitAsciiWhitespace,
         _ctx: &ChannelMessageModeControl,
     ) -> ChannelResult {
         ChannelCommandBase::generic_dispatch_help(parts, &*MANUAL_MODE_CONTROL)
@@ -1713,7 +1722,7 @@ impl sonic::executor::DynamicConfig for DynamicConfig {
 #[cfg(feature = "experimental-api")]
 // TODO: Use proper parsing to add support for quoted values (with spaces).
 fn config_set(
-    parts: SplitWhitespace,
+    parts: SplitAsciiWhitespace,
     ctx: &ChannelMessageModeControl,
     collection: sonic::store::StoreItemPart,
 ) -> ChannelResult {
@@ -1842,7 +1851,7 @@ fn config_set(
 
 #[cfg(feature = "experimental-api")]
 fn config_reset(
-    parts: SplitWhitespace,
+    parts: SplitAsciiWhitespace,
     ctx: &ChannelMessageModeControl,
     collection: sonic::store::StoreItemPart,
 ) -> ChannelResult {

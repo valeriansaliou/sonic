@@ -258,7 +258,9 @@ impl ChannelHandle {
                         return Err(ChannelHandleError::Closed);
                     }
 
-                    let mut parts = str::from_utf8(&read[0..n]).unwrap_or("").split_whitespace();
+                    let mut parts = str::from_utf8(&read[0..n])
+                        .unwrap_or("")
+                        .split_ascii_whitespace();
 
                     if parts.next().unwrap_or("").to_ascii_uppercase().as_str() == "START" {
                         if let Some(res_mode) = parts.next() {
