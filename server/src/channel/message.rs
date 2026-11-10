@@ -170,7 +170,7 @@ impl ChannelMessage {
     fn extract(message: &str) -> (String, SplitWhitespace<'_>) {
         // Extract command name and arguments
         let mut parts = message.split_whitespace();
-        let command = parts.next().unwrap_or("").to_uppercase();
+        let command = parts.next().unwrap_or("").to_ascii_uppercase();
 
         tracing::trace!("Will dispatch search command: {command}");
 

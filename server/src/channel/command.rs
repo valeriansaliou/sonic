@@ -1228,7 +1228,7 @@ impl ChannelCommandControl {
                 CONTROL_TRIGGER_ACTIONS.join(", ")
             ))]),
             (Some(action_key), data_part, last_part) => {
-                let action_key_lower = action_key.to_lowercase();
+                let action_key_lower = action_key.to_ascii_lowercase();
 
                 let Executor {
                     kv_pool,
