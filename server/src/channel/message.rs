@@ -51,7 +51,7 @@ pub enum ChannelMessageResult {
 pub trait ChannelMessageMode {
     fn handle(&self, message: &str) -> Result<Vec<ChannelCommandResponse>, ChannelCommandError>;
 
-    fn on(&self, mut stream: &TcpStream, message_slice: &[u8]) -> ChannelMessageResult {
+    fn on(&self, stream: &TcpStream, message_slice: &[u8]) -> ChannelMessageResult {
         let message = str::from_utf8(message_slice).unwrap_or("");
 
         tracing::trace!("Got channel message: {message}");
@@ -97,8 +97,20 @@ pub trait ChannelMessageMode {
                 if let Some(ref values) = response_args.1 {
                     let values_string = values.join(" ");
 
-                    write!(stream, "{} {}{}", response_args.0, values_string, LINE_FEED)
-                        .expect("write failed");
+                    #[inline]
+                    fn write_value(mut stream: &TcpStream, verb: &str, value: &str) {
+                        // PERF: Write to a temporary buffer to call `stream.write_all` once.
+                        //   `write!("{} {}{}")` results in 3 syscalls, making this 3 times
+                        //   longer (+ stalls, etc.).
+                        let mut buf =
+                            Vec::with_capacity(verb.len() + 1 + value.len() + LINE_FEED.len());
+                        buf.extend_from_slice(verb.as_bytes());
+                        buf.push(b' ');
+                        buf.extend_from_slice(value.as_bytes());
+                        buf.extend_from_slice(LINE_FEED.as_bytes());
+                        stream.write_all(&buf).expect("write failed");
+                    }
+                    write_value(stream, response_args.0, &values_string);
 
                     tracing::trace!(
                         "Wrote response with values: {} ({})",
@@ -106,7 +118,17 @@ pub trait ChannelMessageMode {
                         values_string
                     );
                 } else {
-                    write!(stream, "{}{}", response_args.0, LINE_FEED).expect("write failed");
+                    #[inline]
+                    fn write_verb(mut stream: &TcpStream, verb: &str) {
+                        // PERF: Write to a temporary buffer to call `stream.write_all` once.
+                        //   `write!("{} {}")` results in 2 syscalls, making this 2 times
+                        //   longer (+ stalls, etc.).
+                        let mut buf = Vec::with_capacity(verb.len() + LINE_FEED.len());
+                        buf.extend_from_slice(verb.as_bytes());
+                        buf.extend_from_slice(LINE_FEED.as_bytes());
+                        stream.write_all(&buf).expect("write failed");
+                    }
+                    write_verb(stream, response_args.0);
 
                     tracing::trace!("Wrote response with no values: {}", response_args.0);
                 }
