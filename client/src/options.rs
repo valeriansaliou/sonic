@@ -38,11 +38,11 @@ impl std::fmt::Display for Offset {
     }
 }
 
-#[cfg(all(feature = "experimental-api", feature = "deprecated"))]
+#[cfg(feature = "experimental-api")]
 #[derive(Debug, Clone, Copy)]
 pub struct New;
 
-#[cfg(all(feature = "experimental-api", feature = "deprecated"))]
+#[cfg(feature = "experimental-api")]
 impl std::fmt::Display for New {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "NEW")
