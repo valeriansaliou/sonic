@@ -98,7 +98,7 @@ impl std::str::FromStr for ServerInfo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelInfo {
     pub protocol_version: u8,
-    buffer_size: usize,
+    pub buffer_size: usize,
 
     /// Experimental features enabled.
     pub caps: HashSet<Box<str>>,
