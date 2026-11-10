@@ -91,7 +91,7 @@ pub static SHOW_STATS: LazyLock<bool> = LazyLock::new(|| {
 pub static PUSH_USE_NEW: LazyLock<bool> = LazyLock::new(|| {
     std::env::var("PUSH_USE_NEW").map_or_else(
         |_err| {
-            let default = false;
+            let default = true;
             tracing::info!("`PUSH_USE_NEW` not configured, using {default:?} as default.");
             default
         },
