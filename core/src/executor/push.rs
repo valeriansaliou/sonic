@@ -18,6 +18,7 @@ use crate::{Attachable as _, Context as _, fields};
 
 #[derive(Debug, Default)]
 pub struct PushOptions {
+    pub assume_new: bool,
     pub is_incomplete: bool,
     pub capacity: Option<usize>,
 }
@@ -45,7 +46,7 @@ impl super::Executor {
 
         let mut multipart_context = self.multipart_push_context.lock().unwrap();
 
-        let text = match *multipart_context {
+        let (text, assume_new) = match *multipart_context {
             // Received first chunk: initiate multipart context.
             None if options.is_incomplete => {
                 let original_text: String = match options.capacity {
@@ -60,6 +61,8 @@ impl super::Executor {
                 *multipart_context = Some(MultipartPushContext {
                     object: object_oid.to_string(),
                     fragment: fragment_oid.map(|oid| oid.to_string()),
+                    // `NEW` in any multipart chunk is considered `NEW` on commit.
+                    assume_new: options.assume_new,
                     original_text,
                 });
 
@@ -69,11 +72,14 @@ impl super::Executor {
             // Normal `PUSH`.
             None => {
                 // Proceed with the rest of the code
-                text
+                (text, options.assume_new)
             }
 
             // Received multipart chunk: update multipart context.
             Some(ref mut ctx) if ctx.has_matching_ids(object_oid, fragment_oid) => {
+                // `NEW` in any multipart chunk is considered `NEW` on commit.
+                ctx.assume_new |= options.assume_new;
+
                 ctx.original_text.push_str(text.as_str());
 
                 if options.is_incomplete {
@@ -82,6 +88,7 @@ impl super::Executor {
                     // Received last multipart chunk.
 
                     let text = std::mem::take(&mut ctx.original_text);
+                    let assume_new = ctx.assume_new;
 
                     // Clear multipart context.
                     // NOTE: Doing it now is very important, otherwise a multipart push of
@@ -90,7 +97,7 @@ impl super::Executor {
                     *multipart_context = None;
 
                     // Proceed with the rest of the code.
-                    text
+                    (text, assume_new)
                 }
             }
 
@@ -176,14 +183,13 @@ impl super::Executor {
         // Update KV store
         let is_new = {
             let (object_iid, object_is_new) =
-                (kv_repo.get_or_assign_iid(object_oid)).context("Error getting IID")?;
+                (kv_repo.get_or_assign_iid(object_oid, assume_new)).context("Error getting IID")?;
 
             let (fragment_iid, fragment_is_new) = match fragment_oid {
-                Some(fragment_oid) => {
-                    (kv_repo.get_fragment_iid(object_oid, object_iid, fragment_oid))
-                        .map(|(a, b)| (Some(a), Some(b)))
-                        .context("Error getting IID")?
-                }
+                Some(fragment_oid) => kv_repo
+                    .get_or_assign_fragment_iid(object_oid, object_iid, fragment_oid, assume_new)
+                    .map(|(a, b)| (Some(a), Some(b)))
+                    .context("Error getting IID")?,
                 None => (None, None),
             };
 

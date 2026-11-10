@@ -704,12 +704,17 @@ impl<'db> KvRepositoryReadWrite<'db> {
     pub fn get_or_assign_iid(
         &self,
         oid: GenericOid<'_>,
+        assume_new: bool,
     ) -> Result<(GenericIid, bool), crate::Error> {
         let _oid_sync_guard = self.0.store.oid_sync.lock().unwrap();
 
-        match self.get_oid_to_iid(oid)? {
-            Some(iid) => Ok((iid, false)),
-            None => self.assign_new_iid(oid).map(|iid| (iid, true)),
+        if assume_new {
+            self.assign_new_iid(oid).map(|iid| (iid, true))
+        } else {
+            match self.get_oid_to_iid(oid)? {
+                Some(iid) => Ok((iid, false)),
+                None => self.assign_new_iid(oid).map(|iid| (iid, true)),
+            }
         }
     }
 
@@ -935,17 +940,23 @@ impl<'db> KvRepositoryReadWrite<'db> {
     ///
     /// Returns a boolean indicating if the IID is new.
     #[inline]
-    pub fn get_fragment_iid(
+    pub fn get_or_assign_fragment_iid(
         &self,
         object_oid: GenericOid<'_>,
         object_iid: GenericIid,
         fragment_oid: GenericOid<'_>,
+        assume_new: bool,
     ) -> Result<(GenericIid, bool), crate::Error> {
-        match self.get_fragment_oid_to_iid(object_oid, fragment_oid)? {
-            Some(iid) => Ok((iid, false)),
-            None => self
-                .assign_new_fragment_iid(object_oid, object_iid, fragment_oid)
-                .map(|iid| (iid, true)),
+        if assume_new {
+            self.assign_new_fragment_iid(object_oid, object_iid, fragment_oid)
+                .map(|iid| (iid, true))
+        } else {
+            match self.get_fragment_oid_to_iid(object_oid, fragment_oid)? {
+                Some(iid) => Ok((iid, false)),
+                None => self
+                    .assign_new_fragment_iid(object_oid, object_iid, fragment_oid)
+                    .map(|iid| (iid, true)),
+            }
         }
     }
 

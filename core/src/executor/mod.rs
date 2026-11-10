@@ -253,6 +253,9 @@ struct MultipartPushContext {
 
     fragment: Option<GenericOidOwned>,
 
+    /// `NEW` in any multipart chunk is considered `NEW` on commit.
+    assume_new: bool,
+
     original_text: String,
 }
 
