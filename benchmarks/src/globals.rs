@@ -99,6 +99,17 @@ pub static PUSH_USE_NEW: LazyLock<bool> = LazyLock::new(|| {
     )
 });
 
+pub static PUSH_NO_INDEX: LazyLock<bool> = LazyLock::new(|| {
+    std::env::var("PUSH_NO_INDEX").map_or_else(
+        |_err| {
+            let default = false;
+            tracing::info!("`PUSH_NO_INDEX` not configured, using {default:?} as default.");
+            default
+        },
+        |s| matches!(s.as_str(), "1" | "true"),
+    )
+});
+
 pub static AUTO_CLEANUP: LazyLock<bool> = LazyLock::new(|| {
     std::env::var("AUTO_CLEANUP").map_or_else(
         |_err| {

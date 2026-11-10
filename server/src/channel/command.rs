@@ -1200,6 +1200,11 @@ impl ChannelCommandIngest {
                             meta_key, meta_value,
                         )),
                     },
+                    #[cfg(feature = "experimental-api")]
+                    "NO_INDEX" | "NOINDEX" if meta_value.is_empty() => {
+                        options.1.no_index = true;
+                        Ok(())
+                    }
                     _ => Err(ChannelCommandBase::make_error_invalid_meta_key(
                         meta_key, meta_value,
                     )),

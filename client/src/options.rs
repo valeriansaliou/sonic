@@ -71,3 +71,14 @@ impl std::fmt::Display for Capacity {
         write!(f, "CAPACITY({capacity})")
     }
 }
+
+#[cfg(feature = "experimental-api")]
+#[derive(Debug, Clone, Copy)]
+pub struct NoIndex;
+
+#[cfg(feature = "experimental-api")]
+impl std::fmt::Display for NoIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "NO_INDEX")
+    }
+}

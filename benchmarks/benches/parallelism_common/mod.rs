@@ -120,6 +120,7 @@ pub fn ingest_parallel_inner<T: Ingestable>(
     let show_progress_summary = *SHOW_PROGRESS_SUMMARY;
     let show_stats = *SHOW_STATS;
     let push_use_new = *PUSH_USE_NEW;
+    let push_no_index = *PUSH_NO_INDEX;
 
     let mut elapsed_total = Duration::ZERO;
 
@@ -264,10 +265,13 @@ pub fn ingest_parallel_inner<T: Ingestable>(
                         next
                     }
 
-                    let mut push_options: Vec<&dyn sonic_client::ingest::PushOption> = Vec::with_capacity(2);
+                    let mut push_options: Vec<&dyn sonic_client::ingest::PushOption> = Vec::with_capacity(3);
                     push_options.push(&Lang("eng"));
                     if push_use_new {
                         push_options.push(&New);
+                    }
+                    if push_no_index {
+                        push_options.push(&NoIndex);
                     }
 
                     let start = Instant::now();

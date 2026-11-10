@@ -21,6 +21,7 @@ pub struct PushOptions {
     pub assume_new: bool,
     pub is_incomplete: bool,
     pub capacity: Option<usize>,
+    pub no_index: bool,
 }
 
 impl super::Executor {
@@ -136,6 +137,31 @@ impl super::Executor {
             }
         };
 
+        // Store originals.
+        {
+            let _object_read_guard = self.object_store_pool.lock_read_access();
+
+            let object_store = (self.object_store_pool.acquire(true, collection, None))?
+                .context("Object store does not exist, but it should have been created")?;
+
+            let object_repo = object_store.to_repository(bucket);
+
+            let mut batch = WriteBatch::default();
+
+            // Store original text
+            if assume_new {
+                object_repo.put_object_original(object_oid, fragment_oid, &text, &mut batch);
+            } else {
+                object_repo.push_object_original(object_oid, fragment_oid, &text, &mut batch);
+            }
+
+            object_repo.write(batch)?;
+        }
+
+        if options.no_index {
+            return Ok(());
+        }
+
         let input = preprocessor.preprocess(text.as_str(), lang);
 
         let mut terms = Vec::with_capacity(input.tokens().len());
@@ -168,24 +194,20 @@ impl super::Executor {
         //   prevents the database from being erased while using it in this block.
         let _kv_read_guard = self.kv_pool.lock_read_access();
         let _fst_read_guard = self.fst_pool.lock_read_access();
-        let _object_read_guard = self.object_store_pool.lock_read_access();
 
         let kv_store = (self.kv_pool.acquire(true, collection, None))?
             .context("KV store does not exist, but it should have been created")?;
         let fst_store = self.fst_pool.acquire(collection, bucket)?;
-        let object_store = (self.object_store_pool.acquire(true, collection, None))?
-            .context("Object store does not exist, but it should have been created")?;
 
         let kv_repo = kv_store.to_repository_read_write(bucket);
         let fst_repo = fst_store.to_repository();
-        let object_repo = object_store.to_repository(bucket);
 
         // Update KV store
-        let is_new = {
+        {
             let (object_iid, object_is_new) =
                 (kv_repo.get_or_assign_iid(object_oid, assume_new)).context("Error getting IID")?;
 
-            let (fragment_iid, fragment_is_new) = match fragment_oid {
+            let (fragment_iid, _fragment_is_new) = match fragment_oid {
                 Some(fragment_oid) => kv_repo
                     .get_or_assign_fragment_iid(object_oid, object_iid, fragment_oid, assume_new)
                     .map(|(a, b)| (Some(a), Some(b)))
@@ -227,23 +249,7 @@ impl super::Executor {
             }
 
             kv_repo.write_opt(batch, WriteOptions { is_ordered: true })?;
-
-            fragment_is_new.unwrap_or(object_is_new)
         };
-
-        // Update Object store
-        {
-            let mut batch = WriteBatch::default();
-
-            // Store original text
-            if is_new {
-                object_repo.put_object_original(object_oid, fragment_oid, &text, &mut batch);
-            } else {
-                object_repo.push_object_original(object_oid, fragment_oid, &text, &mut batch);
-            }
-
-            object_repo.write(batch)?;
-        }
 
         // Update FST store
         {

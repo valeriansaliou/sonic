@@ -67,6 +67,9 @@ impl PushOption for options::New {}
 #[cfg(feature = "experimental-api")]
 impl PushOption for options::Capacity {}
 
+#[cfg(feature = "experimental-api")]
+impl PushOption for options::NoIndex {}
+
 impl_fns!(
     #[doc = "Time complexity: O(1)."]
     #[inline]
