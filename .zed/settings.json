@@ -16,7 +16,7 @@
         },
         "check": {
           "command": "clippy",
-          "workspace": false,
+          // "workspace": false,
           "allTargets": false
         },
       },
