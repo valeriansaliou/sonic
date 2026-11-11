@@ -176,7 +176,7 @@ fn issue_405() {
     exec!(executor -> PUSH "docs" "default" "doc:1" "very very long text" LANG("none"); INCOMPLETE);
     exec!(executor -> PUSH "docs" "default" "doc:1" "then the rest" LANG("none"); NEW);
 
-    assert_eq!(exec!(executor -> COUNTB "docs" "default").unwrap(), 1);
+    assert_eq!(exec!(executor -> COUNTB "docs" "default"), 1);
 }
 
 /// See <https://github.com/valeriansaliou/sonic/issues/408>.
