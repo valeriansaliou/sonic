@@ -660,6 +660,13 @@ impl<'db> KvRepositoryReadWrite<'db> {
                     None => Default::default(),
                 };
 
+                // PERF: Initialize per-object cache entry.
+                let mut iid_incr_per_object = self.0.store.iid_incr_per_object.write().unwrap();
+                iid_incr_per_object
+                    .get_or_insert((self.bucket.to_kv_key_part(), iid_incr.0), || {
+                        Default::default()
+                    });
+
                 // Populate the cache.
                 *entry.insert(iid_incr)
             }
