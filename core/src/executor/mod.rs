@@ -48,7 +48,7 @@ pub struct Executor {
     /// we can reuse it on subsequent `PUSH … NEW` requests.
     last_assumed_new_oid: Option<(GenericOidOwned, GenericIid)>,
 
-    multipart_push_context: Option<MultipartPushContext>,
+    multipart_push_context: MultipartPushContextOpt,
 }
 
 impl Executor {
@@ -66,10 +66,16 @@ impl Executor {
             object_store_pool,
             dynamic_conf_store,
             last_assumed_new_oid: None,
-            multipart_push_context: None,
+            multipart_push_context: MultipartPushContextOpt::new(),
         }
     }
 }
+
+// impl Drop for Executor {
+//     fn drop(&mut self) {
+//         dbg_!(&self.multipart_push_context);
+//     }
+// }
 
 impl std::fmt::Debug for Executor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -232,6 +238,94 @@ impl Executor {
         self.dynamic_conf_store.insert(collection, new_conf);
 
         Ok(())
+    }
+}
+
+/// Equivalent of `Option<MultipartPushContext>`, but in a way that keeps
+/// allocated memory across calls (to avoid repeatedly reserving large chunks
+/// of memory).
+struct MultipartPushContextOpt {
+    inner: Option<MultipartPushContext>,
+    text_buffer: String,
+}
+
+impl MultipartPushContextOpt {
+    const fn new() -> Self {
+        Self {
+            inner: None,
+            text_buffer: String::new(),
+        }
+    }
+
+    fn init(
+        &mut self,
+        object: GenericOidOwned,
+        fragment: Option<GenericOidOwned>,
+        assume_new: bool,
+        capacity: Option<usize>,
+        original_text: &str,
+    ) {
+        debug_assert!(self.inner.is_none());
+
+        let mut ctx = MultipartPushContext {
+            object,
+            fragment,
+            assume_new,
+            original_text: std::mem::take(&mut self.text_buffer),
+        };
+
+        // Clear previous string, as it wasn’t emptied on [`MultipartPushContextOpt::clear`]
+        // (for performance reasons).
+        ctx.original_text.clear();
+
+        // Reserve more capacity before pushing the initial string slice.
+        if let Some(capacity) = capacity {
+            let additional_capacity = capacity.saturating_sub(ctx.original_text.capacity());
+            ctx.original_text.reserve(additional_capacity);
+        }
+
+        ctx.original_text.push_str(original_text);
+
+        self.inner = Some(ctx);
+    }
+
+    fn clear(&mut self) -> (&str, bool) {
+        debug_assert!(self.inner.is_some());
+
+        if let Some(mut inner) = self.inner.take() {
+            // Store allocated string before dropping the temporary context.
+            std::mem::swap(&mut self.text_buffer, &mut inner.original_text);
+
+            (&self.text_buffer, inner.assume_new)
+        } else {
+            (&self.text_buffer, false)
+        }
+    }
+}
+
+impl std::ops::Deref for MultipartPushContextOpt {
+    type Target = Option<MultipartPushContext>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+impl std::ops::DerefMut for MultipartPushContextOpt {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.inner
+    }
+}
+
+impl std::fmt::Debug for MultipartPushContextOpt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.inner.is_some() {
+            std::fmt::Debug::fmt(&self.inner, f)
+        } else {
+            f.debug_tuple("None")
+                .field(&format!("<reserved:{}>", self.text_buffer.capacity()))
+                .finish_non_exhaustive()
+        }
     }
 }
 

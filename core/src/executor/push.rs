@@ -5,13 +5,12 @@
 // Copyright: 2026, Rémi Bardon <remi@remibardon.name>
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
-use std::borrow::Cow;
+use std::ops::DerefMut as _;
 
 use indexmap::IndexMap;
 use rocksdb::WriteBatch;
 use whatlang::Lang;
 
-use crate::executor::MultipartPushContext;
 use crate::lexer::preprocessor::Preprocessor;
 use crate::store::kv::encoding::ToKvKeyPart;
 use crate::store::rocksdb::WriteOptions;
@@ -47,25 +46,17 @@ impl super::Executor {
 
         tracing::Span::current().record("input_len", text.len());
 
-        let (text, assume_new) = match self.multipart_push_context {
+        let (text, assume_new) = match self.multipart_push_context.deref_mut() {
             // Received first chunk: initiate multipart context.
             None if options.is_incomplete => {
-                let original_text: String = match options.capacity {
-                    Some(capacity) => {
-                        let mut original_text = String::with_capacity(capacity);
-                        original_text.push_str(text);
-                        original_text
-                    }
-                    None => text_ref.into(),
-                };
-
-                self.multipart_push_context = Some(MultipartPushContext {
-                    object: object_oid.to_string(),
-                    fragment: fragment_oid.map(|oid| oid.to_string()),
+                self.multipart_push_context.init(
+                    object_oid.to_string(),
+                    fragment_oid.map(|oid| oid.to_string()),
                     // `NEW` in any multipart chunk is considered `NEW` on commit.
-                    assume_new: options.assume_new,
-                    original_text,
-                });
+                    options.assume_new,
+                    options.capacity,
+                    &text,
+                );
 
                 return Ok(());
             }
@@ -73,11 +64,11 @@ impl super::Executor {
             // Normal `PUSH`.
             None => {
                 // Proceed with the rest of the code
-                (Cow::Borrowed(text), options.assume_new)
+                (text, options.assume_new)
             }
 
             // Received multipart chunk: update multipart context.
-            Some(ref mut ctx) if ctx.has_matching_ids(object_oid, fragment_oid) => {
+            Some(ctx) if ctx.has_matching_ids(object_oid, fragment_oid) => {
                 // `NEW` in any multipart chunk is considered `NEW` on commit.
                 ctx.assume_new |= options.assume_new;
 
@@ -88,24 +79,21 @@ impl super::Executor {
                 } else {
                     // Received last multipart chunk.
 
-                    let text = std::mem::take(&mut ctx.original_text);
-                    let assume_new = ctx.assume_new;
-
                     // Clear multipart context.
                     // NOTE: Doing it now is very important, otherwise a multipart push of
                     //   an object/fragment containing only ignored Unicode chars or stopwords
                     //   would cause the next request to fail (it has been observed)!
-                    self.multipart_push_context = None;
+                    let (text, assume_new) = self.multipart_push_context.clear();
 
                     // Proceed with the rest of the code.
-                    (Cow::Owned(text), assume_new)
+                    (text, assume_new)
                 }
             }
 
             // Received wrong multipart chunk.
             // NOTE: Because we store a single piece of context, we should
             //   not commit intermediate data.
-            Some(ref ctx) => {
+            Some(ctx) => {
                 let expected = match (&ctx.object, &ctx.fragment) {
                     (object, None) => format!("object {object:?}"),
                     (object, Some(fragment)) => format!("fragment {object:?}:{fragment:?}"),
@@ -131,12 +119,11 @@ impl super::Executor {
                 .into();
 
                 // Clear multipart context.
-                self.multipart_push_context = None;
+                self.multipart_push_context.clear();
 
                 return Err(error);
             }
         };
-        let text = text.as_ref();
 
         // Store originals.
         {
