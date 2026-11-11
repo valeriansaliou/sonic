@@ -208,7 +208,7 @@ pub fn ingest_parallel_raw<T: Ingestable>(
         new_conf.sonic.disable_fst_consolidate_task = Some(true);
         new_conf.sonic.disable_kv_flush_task = Some(true);
 
-        new_conf.rocksdb.disable_auto_compactions = Some(config.defer_compaction);
+        new_conf.rocksdb.disable_auto_compactions = config.defer_compaction;
         new_conf.rocksdb.unordered_write = config.rocksdb_unordered_write;
         if let Some(ref memtable) = config.rocksdb_memtable {
             new_conf.rocksdb.memtable = Some(match memtable.as_str() {
