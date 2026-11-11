@@ -10,7 +10,7 @@ use std::net::TcpStream;
 use std::result::Result;
 use std::str;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sonic::{Context as _, Executor, Leveled as _};
 
@@ -160,13 +160,26 @@ impl ChannelHandle {
         let mut buf = [0u8; BUFFER_SIZE];
         let mut len = 0; // number of valid bytes in `buf`
 
-        loop {
+        let mut period_start = Instant::now();
+        let mut waiting_time_total = Duration::ZERO;
+        let mut working_time_total = Duration::ZERO;
+        let mut period_total = &mut waiting_time_total;
+
+        let res = 'handler: loop {
             // Never read more than the free space. `buf[len..]` is non-empty here,
             // because we error out below whenever the buffer is full, so a
             // 0-byte read really means EOF.
-            let n = stream.read(&mut buf[len..])?;
-            if n == 0 {
-                return Ok(());
+            let n = match stream.read(&mut buf[len..]) {
+                Ok(0) => break 'handler Ok(()),
+                Ok(n) => n,
+                Err(error) => break 'handler Err(error).as_error(),
+            };
+
+            {
+                let now = Instant::now();
+                *period_total += now.duration_since(period_start);
+                period_start = now;
+                period_total = &mut working_time_total;
             }
 
             let mut cursor = len; // the old tail has no separator, skip it
@@ -179,7 +192,7 @@ impl ChannelHandle {
                 if self.on_message(&mode, &stream, &buf[line_start..line_end])
                     == ChannelMessageResult::Close
                 {
-                    return Ok(());
+                    break 'handler Ok(());
                 }
 
                 line_start = line_end + 1;
@@ -192,9 +205,28 @@ impl ChannelHandle {
 
             // Buffer full and still no separator: the line can't fit with its separator.
             if len == BUFFER_SIZE {
-                return Err(BufferOverflow(len)).as_warn();
+                break 'handler Err(BufferOverflow(len)).as_warn();
             }
+
+            {
+                let now = Instant::now();
+                *period_total += now.duration_since(period_start);
+                period_start = now;
+                period_total = &mut waiting_time_total;
+            }
+        };
+
+        {
+            let now = Instant::now();
+            *period_total += now.duration_since(period_start);
         }
+
+        tracing::warn!(
+            "waiting: {waiting_time_total:?}, working: {working_time_total:?}, working/waiting: {}",
+            working_time_total.div_duration_f32(waiting_time_total)
+        );
+
+        res
     }
 
     fn ensure_start(&self, mut stream: &TcpStream) -> Result<ChannelMode, ChannelHandleError> {
