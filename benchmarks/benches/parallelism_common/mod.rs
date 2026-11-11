@@ -68,7 +68,7 @@ pub static NBUCKETS: LazyLock<Option<usize>> = LazyLock::new(|| {
 #[serde(deny_unknown_fields)]
 pub struct ParallelBenchmarkConfig {
     #[serde(default)]
-    pub defer_compaction: bool,
+    pub defer_compaction: Option<bool>,
 
     #[serde(default)]
     pub rocksdb_unordered_write: Option<bool>,
@@ -144,10 +144,11 @@ pub fn ingest_parallel_inner<T: Ingestable>(
         // Temporarily disable background tasks so they don’t interfere with the batch ingestion.
         args.push("sonic.disable_all_tasks".to_owned());
 
-        args.push(format!(
-            "rocksdb.disable_auto_compactions={}",
-            config.defer_compaction
-        ));
+        if let Some(defer_compaction) = config.defer_compaction {
+            args.push(format!(
+                "rocksdb.disable_auto_compactions={defer_compaction}",
+            ));
+        }
         if let Some(unordered_write) = config.rocksdb_unordered_write {
             args.push(format!("rocksdb.unordered_write={unordered_write}"));
         }
