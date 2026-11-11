@@ -133,7 +133,7 @@ fn issue_264() {
         (19, "Schizophrenia, Disorganized"),
     ];
 
-    let executor = make_test_executor(|_| {});
+    let mut executor = make_test_executor(|_| {});
 
     for (idx, text) in test_cases {
         let id = &format!("doc:{idx}");
@@ -153,7 +153,7 @@ fn issue_264() {
 /// See <https://github.com/valeriansaliou/sonic/issues/392>.
 #[test]
 fn issue_392() {
-    let executor = make_test_executor(|_| {});
+    let mut executor = make_test_executor(|_| {});
 
     for n in 0..3 {
         let id = &format!("doc:{n}");
@@ -171,7 +171,7 @@ fn issue_392() {
 /// See <https://github.com/valeriansaliou/sonic/issues/405>.
 #[test]
 fn issue_405() {
-    let executor = make_test_executor(|_| {});
+    let mut executor = make_test_executor(|_| {});
 
     exec!(executor -> PUSH "docs" "default" "doc:1" "very very long text" LANG("none"); INCOMPLETE);
     exec!(executor -> PUSH "docs" "default" "doc:1" "then the rest" LANG("none"); NEW);
@@ -185,7 +185,7 @@ fn issue_408() {
     use sonic::store::StoreItemBuilder;
     use sonic::store::kv::KvStoreId;
 
-    let executor = make_test_executor(|_| {});
+    let mut executor = make_test_executor(|_| {});
 
     assert_eq!(exec!(executor -> COUNTB "docs" "default"), 0);
     println!("COUNT = 0");

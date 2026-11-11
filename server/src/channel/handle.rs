@@ -70,7 +70,7 @@ impl ChannelHandleError {
 }
 
 impl ChannelHandle {
-    pub fn client(&self, mut stream: TcpStream) {
+    pub fn client(&mut self, mut stream: TcpStream) {
         // Configure stream (non-established)
         self.configure_stream(&stream, false);
 
@@ -148,7 +148,11 @@ impl ChannelHandle {
         );
     }
 
-    fn handle_stream(&self, mode: ChannelMode, mut stream: TcpStream) -> Result<(), sonic::Error> {
+    fn handle_stream(
+        &mut self,
+        mode: ChannelMode,
+        mut stream: TcpStream,
+    ) -> Result<(), sonic::Error> {
         const SEP: u8 = BUFFER_LINE_SEPARATOR as u8;
 
         #[derive(Debug, thiserror::Error)]
@@ -296,7 +300,7 @@ impl ChannelHandle {
         skip_all, fields(%mode, verb = tracing::field::Empty, event_id = tracing::field::Empty),
     )]
     fn on_message(
-        &self,
+        &mut self,
         mode: &ChannelMode,
         stream: &TcpStream,
         message_slice: &[u8],
@@ -313,7 +317,7 @@ impl ChannelHandle {
             }
             .on(stream, message_slice),
             ChannelMode::Ingest => ChannelMessageModeIngest {
-                executor: &self.executor,
+                executor: &mut self.executor,
                 normalization_config: &self.app_conf.sonic.normalization,
                 tokenization_config: &self.app_conf.sonic.tokenization,
                 stopwords_config: &self.app_conf.sonic.stopwords,

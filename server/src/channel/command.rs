@@ -780,7 +780,7 @@ impl ChannelCommandSearch {
 }
 
 impl ChannelCommandIngest {
-    pub fn dispatch_push(rest: &str, ctx: &ChannelMessageModeIngest) -> ChannelResult {
+    pub fn dispatch_push(rest: &str, ctx: &mut ChannelMessageModeIngest) -> ChannelResult {
         let invalid_format = || {
             ChannelCommandError::InvalidFormat(
                 r#"PUSH <collection> <bucket> <object>[ <fragment>]? "<text>" [LANG(<locale>)]?"#,

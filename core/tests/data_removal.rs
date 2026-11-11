@@ -10,7 +10,7 @@ mod common;
 
 use crate::common::*;
 
-fn setup(executor: &ExecutorGuard) {
+fn setup(executor: &mut ExecutorGuard) {
     exec!(executor -> PUSH "messages" "user:1" "chat:1" "Can I remove data from the index?");
     exec!(executor -> PUSH "messages" "user:1" "chat:1" "Yes, you can!");
     exec!(executor -> PUSH "messages" "user:2" "chat:1" "Hey you!"); // "chat:1" reused on purpose, to test edge cases
@@ -25,9 +25,9 @@ fn setup(executor: &ExecutorGuard) {
 #[ignore = "Known issue (FIXME)"]
 fn test_collection_deindexing() {
     init_logging();
-    let executor = make_test_executor(|_| {});
+    let mut executor = make_test_executor(|_| {});
 
-    setup(&executor);
+    setup(&mut executor);
 
     let response = exec!(executor -> FLUSHC "messages");
     assert_eq!(response, 2, "Expecting 2 buckets in “messages”");
@@ -40,9 +40,9 @@ fn test_collection_deindexing() {
 #[test]
 fn test_bucket_deindexing() {
     init_logging();
-    let executor = make_test_executor(|_| {});
+    let mut executor = make_test_executor(|_| {});
 
-    setup(&executor);
+    setup(&mut executor);
 
     let response = exec!(executor -> FLUSHB "messages" "user:1");
     assert_eq!(response, 1, "Expecting 1 bucket named “user:1”");
@@ -56,9 +56,9 @@ fn test_bucket_deindexing() {
 #[ignore = "Known issue (FIXME)"]
 fn test_object_deindexing() {
     init_logging();
-    let executor = make_test_executor(|_| {});
+    let mut executor = make_test_executor(|_| {});
 
-    setup(&executor);
+    setup(&mut executor);
 
     let count = exec!(executor -> COUNT "messages" "user:1" "can");
     tracing::debug!("Count: {count}");

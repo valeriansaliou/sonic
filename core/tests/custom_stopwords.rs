@@ -14,7 +14,7 @@ use crate::common::*;
 #[test]
 fn test_config_stopwords_deny() {
     init_logging();
-    let executor = make_test_executor(|app_conf| {
+    let mut executor = make_test_executor(|app_conf| {
         app_conf.stopwords.deny = Arc::new(["foobar"].into_iter().map(ToOwned::to_owned).collect());
     });
 
@@ -51,7 +51,7 @@ fn test_minimum_term_idf() {
         (1.0 + (n - df + 0.5) / (df + 0.5)).ln()
     }
 
-    let executor = make_test_executor(|app_conf| {
+    let mut executor = make_test_executor(|app_conf| {
         app_conf.search.query_minimum_term_idf_default = 0.6931472;
         app_conf.search.query_minimum_term_idf_minimum_object_count = 4;
 

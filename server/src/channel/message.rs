@@ -31,7 +31,7 @@ pub struct ChannelMessageModeSearch<'this> {
     pub stopwords_config: &'this StopwordsConfig,
 }
 pub struct ChannelMessageModeIngest<'this> {
-    pub executor: &'this Executor,
+    pub executor: &'this mut Executor,
     pub normalization_config: &'this NormalizationConfig,
     pub tokenization_config: &'this TokenizationConfig,
     pub stopwords_config: &'this StopwordsConfig,
@@ -49,9 +49,10 @@ pub enum ChannelMessageResult {
 }
 
 pub trait ChannelMessageMode {
-    fn handle(&self, message: &str) -> Result<Vec<ChannelCommandResponse>, ChannelCommandError>;
+    fn handle(&mut self, message: &str)
+    -> Result<Vec<ChannelCommandResponse>, ChannelCommandError>;
 
-    fn on(&self, stream: &TcpStream, message_slice: &[u8]) -> ChannelMessageResult {
+    fn on(&mut self, stream: &TcpStream, message_slice: &[u8]) -> ChannelMessageResult {
         let message = str::from_utf8(message_slice).unwrap_or("");
 
         tracing::trace!("Got channel message: {message}");
@@ -205,7 +206,10 @@ impl ChannelMessage {
 }
 
 impl<'this> ChannelMessageMode for ChannelMessageModeSearch<'this> {
-    fn handle(&self, message: &str) -> Result<Vec<ChannelCommandResponse>, ChannelCommandError> {
+    fn handle(
+        &mut self,
+        message: &str,
+    ) -> Result<Vec<ChannelCommandResponse>, ChannelCommandError> {
         gen_channel_message_mode_handle!(message, COMMANDS_MODE_SEARCH, self, {
             "QUERY" => ChannelCommandSearch::dispatch_query,
             "SUGGEST" => ChannelCommandSearch::dispatch_suggest,
@@ -216,7 +220,10 @@ impl<'this> ChannelMessageMode for ChannelMessageModeSearch<'this> {
 }
 
 impl<'this> ChannelMessageMode for ChannelMessageModeIngest<'this> {
-    fn handle(&self, message: &str) -> Result<Vec<ChannelCommandResponse>, ChannelCommandError> {
+    fn handle(
+        &mut self,
+        message: &str,
+    ) -> Result<Vec<ChannelCommandResponse>, ChannelCommandError> {
         gen_channel_message_mode_handle!(message, COMMANDS_MODE_INGEST, self, {
             "PUSH" => ChannelCommandIngest::dispatch_push,
             "POP" => ChannelCommandIngest::dispatch_pop,
@@ -234,7 +241,10 @@ impl<'this> ChannelMessageMode for ChannelMessageModeIngest<'this> {
 }
 
 impl<'this> ChannelMessageMode for ChannelMessageModeControl<'this> {
-    fn handle(&self, message: &str) -> Result<Vec<ChannelCommandResponse>, ChannelCommandError> {
+    fn handle(
+        &mut self,
+        message: &str,
+    ) -> Result<Vec<ChannelCommandResponse>, ChannelCommandError> {
         gen_channel_message_mode_handle!(message, COMMANDS_MODE_CONTROL, self, {
             "TRIGGER" => ChannelCommandControl::dispatch_trigger,
             "INFO" => ChannelCommandControl::dispatch_info,

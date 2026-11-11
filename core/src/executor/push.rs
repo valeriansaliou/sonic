@@ -31,7 +31,7 @@ impl super::Executor {
         skip_all, fields(?collection, ?bucket, object = ?object_oid, fragment = ?fragment_oid, input_len = tracing::field::Empty),
     )]
     pub fn push(
-        &self,
+        &mut self,
         collection: StoreItemPart,
         bucket: Bucket,
         object_oid: GenericOid,

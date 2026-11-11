@@ -34,7 +34,7 @@ fn test_snippet_matching_basic() {
     let collection = "test_snippet_matching_basic";
 
     init_logging();
-    let executor = make_test_executor(|_| {});
+    let mut executor = make_test_executor(|_| {});
 
     for (idx, &paragraph) in GDPR_SHORT_PARAGRAPHS.iter().enumerate() {
         let oid = &format!("article:{idx}");
@@ -90,7 +90,7 @@ fn test_snippet_matching_max_snippet_count() {
     let collection = "test_snippet_matching_max_snippet_count";
 
     init_logging();
-    let executor = make_test_executor(|_| {});
+    let mut executor = make_test_executor(|_| {});
 
     for (idx, &paragraph) in WIKIPEDIA_GDPR_CONTROLLER_AND_PROCESSOR.iter().enumerate() {
         let oid = &format!("article:{idx}");
@@ -139,7 +139,7 @@ fn test_snippet_matching_max_window_size() {
     let collection = "test_snippet_matching_max_window_size";
 
     init_logging();
-    let executor = make_test_executor(|_| {});
+    let mut executor = make_test_executor(|_| {});
 
     for (idx, &paragraph) in WIKIPEDIA_GDPR_CONTROLLER_AND_PROCESSOR.iter().enumerate() {
         let oid = &format!("article:{idx}");
@@ -186,7 +186,7 @@ fn test_snippet_matching_max_window_padding() {
     let collection = "test_snippet_matching_max_window_padding";
 
     init_logging();
-    let executor = make_test_executor(|_| {});
+    let mut executor = make_test_executor(|_| {});
 
     for (idx, &paragraph) in WIKIPEDIA_GDPR_CONTROLLER_AND_PROCESSOR.iter().enumerate() {
         let oid = &format!("article:{idx}");
@@ -230,7 +230,7 @@ fn test_snippet_matching_fragments() {
     let collection = "test_snippet_matching_fragments";
 
     init_logging();
-    let executor = make_test_executor(|_| {});
+    let mut executor = make_test_executor(|_| {});
 
     for (idx, &paragraph) in WIKIPEDIA_GDPR_CONTROLLER_AND_PROCESSOR.iter().enumerate() {
         let fid = &format!("paragraph:{idx}");
@@ -267,7 +267,7 @@ fn test_snippet_matching_fragments_reverse() {
     let collection = "test_snippet_matching_fragments_reverse";
 
     init_logging();
-    let executor = make_test_executor(|_| {});
+    let mut executor = make_test_executor(|_| {});
 
     for (idx, &paragraph) in WIKIPEDIA_GDPR_CONTROLLER_AND_PROCESSOR.iter().enumerate() {
         let fid = &format!("paragraph:{idx}");

@@ -58,7 +58,7 @@ impl ChannelListen {
                 for stream in listener.incoming() {
                     match stream {
                         Ok(stream) => {
-                            let handle = ChannelHandle {
+                            let mut handle = ChannelHandle {
                                 app_conf: Arc::clone(&self.app_conf),
                                 executor: sonic::Executor::new(
                                     Arc::clone(&self.app_conf.sonic),

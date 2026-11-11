@@ -34,7 +34,7 @@ use crate::common::*;
 #[test]
 fn test_no_implicit_and() {
     init_logging();
-    let executor = make_test_executor(|app_conf| {
+    let mut executor = make_test_executor(|app_conf| {
         // Disable stemming to make results more predictable.
         app_conf.normalization.stemming_enabled = false;
     });
@@ -87,7 +87,7 @@ fn test_no_implicit_and() {
 #[test]
 fn test_no_implicit_and_with_stopwords() {
     init_logging();
-    let executor = make_test_executor(|app_conf| {
+    let mut executor = make_test_executor(|app_conf| {
         // Disable stemming to make results more predictable.
         app_conf.normalization.stemming_enabled = false;
 
@@ -134,7 +134,7 @@ fn test_no_implicit_and_with_stopwords() {
 #[test]
 fn test_query_limit_with_typos() {
     init_logging();
-    let executor = make_test_executor(|app_conf| {
+    let mut executor = make_test_executor(|app_conf| {
         // Disable stemming to make results more predictable.
         app_conf.normalization.stemming_enabled = false;
     });
@@ -176,7 +176,7 @@ fn test_query_limit_with_typos() {
 #[test]
 fn test_prefix_matches_precedence() {
     init_logging();
-    let executor = make_test_executor(|app_conf| {
+    let mut executor = make_test_executor(|app_conf| {
         // Disable stemming to make results more predictable.
         app_conf.normalization.stemming_enabled = false;
     });
@@ -202,7 +202,7 @@ fn test_prefix_matches_precedence() {
 #[test]
 fn test_ranking_uses_idf() {
     init_logging();
-    let executor = make_test_executor(|app_conf| {
+    let mut executor = make_test_executor(|app_conf| {
         // Disable stemming to make results more predictable.
         app_conf.normalization.stemming_enabled = false;
     });
@@ -232,7 +232,7 @@ fn test_ranking_uses_idf() {
 #[test]
 fn test_ranking_uses_tf() {
     init_logging();
-    let executor = make_test_executor(|app_conf| {
+    let mut executor = make_test_executor(|app_conf| {
         // Disable stemming to make results more predictable.
         app_conf.normalization.stemming_enabled = false;
     });

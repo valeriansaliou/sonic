@@ -230,7 +230,7 @@ pub fn ingest_parallel_raw<T: Ingestable>(
         .map(|i| {
             std::thread::Builder::new().name(format!("thread-{i}")).spawn({
                 let articles = Arc::clone(&articles);
-                let executor = Executor::new(Arc::clone(&sonic_conf), kv_pool.clone(), fst_pool.clone(), object_store_pool.clone(), Arc::clone(&dynamic_conf_store));
+                let mut executor = Executor::new(Arc::clone(&sonic_conf), kv_pool.clone(), fst_pool.clone(), object_store_pool.clone(), Arc::clone(&dynamic_conf_store));
                 let preprocessor = Preprocessor::new(sonic_conf.tokenization, sonic_conf.normalization, sonic_conf.stopwords.clone(), true, true);
                 let ingested_count = Arc::clone(&ingested_count);
                 let ingested_bytes = Arc::clone(&ingested_bytes);

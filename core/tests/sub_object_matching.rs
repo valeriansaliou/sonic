@@ -22,7 +22,7 @@ use crate::common::*;
 #[test]
 fn test_sub_object_query_backcompat() {
     init_logging();
-    let executor = make_test_executor(|_| {});
+    let mut executor = make_test_executor(|_| {});
 
     exec!(executor -> PUSH "messages" "user:1" "chat:1" "msg:1" "Wow! Just found out about Sonic!");
     exec!(executor -> PUSH "messages" "user:1" "chat:1" "msg:2" "Have you noticed how fast it is?");
