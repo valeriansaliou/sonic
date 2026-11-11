@@ -13,7 +13,9 @@ use sonic::lexer::to_rework::TokenLexerMode;
 use sonic::store::StoreItemBuilder;
 use std::fmt;
 use std::path::Path;
-use std::str::{self, SplitAsciiWhitespace};
+use std::str;
+#[cfg(feature = "experimental-api")]
+use std::str::SplitAsciiWhitespace;
 use std::sync::LazyLock;
 use std::vec::Vec;
 
@@ -76,8 +78,8 @@ pub struct QueryMetaData {
 
 pub const EVENT_ID_SIZE: usize = 8;
 
-const TEXT_PART_BOUNDARY: char = '"';
-const TEXT_PART_ESCAPE: char = '\\';
+const TEXT_PART_BOUNDARY: u8 = b'"';
+const TEXT_PART_ESCAPE: u8 = b'\\';
 const META_PART_GROUP_OPEN: char = '(';
 const META_PART_GROUP_CLOSE: char = ')';
 
@@ -132,135 +134,75 @@ impl ChannelCommandResponse {
 }
 
 impl ChannelCommandBase {
-    pub fn dispatch_ping(mut parts: SplitAsciiWhitespace) -> ChannelResult {
-        match parts.next() {
-            None => Ok(vec![ChannelCommandResponse::Pong]),
-            _ => Err(ChannelCommandError::InvalidFormat("PING")),
+    pub fn dispatch_ping(rest: &str) -> ChannelResult {
+        if rest.is_empty() {
+            Ok(vec![ChannelCommandResponse::Pong])
+        } else {
+            Err(ChannelCommandError::InvalidFormat("PING"))
         }
     }
 
-    pub fn dispatch_quit(mut parts: SplitAsciiWhitespace) -> ChannelResult {
-        match parts.next() {
-            None => Ok(vec![ChannelCommandResponse::Ended("quit")]),
-            _ => Err(ChannelCommandError::InvalidFormat("QUIT")),
+    pub fn dispatch_quit(rest: &str) -> ChannelResult {
+        if rest.is_empty() {
+            Ok(vec![ChannelCommandResponse::Ended("quit")])
+        } else {
+            Err(ChannelCommandError::InvalidFormat("QUIT"))
         }
     }
 
-    pub fn generic_dispatch_help(
-        mut parts: SplitAsciiWhitespace,
-        manuals: &HashMap<&str, Vec<&str>>,
-    ) -> ChannelResult {
-        match (parts.next(), parts.next()) {
-            (None, _) => {
-                let manual_list = manuals.keys().map(|k| k.to_owned()).collect::<Vec<&str>>();
+    pub fn generic_dispatch_help(rest: &str, manuals: &HashMap<&str, Vec<&str>>) -> ChannelResult {
+        let Some((manual_key, rest)) = rest.split_once(' ') else {
+            return Ok(vec![ChannelCommandResponse::Result(format!(
+                "manuals({})",
+                manuals.keys().join(", ")
+            ))]);
+        };
 
-                Ok(vec![ChannelCommandResponse::Result(format!(
-                    "manuals({})",
-                    manual_list.join(", ")
-                ))])
-            }
-            (Some(manual_key), next_part) => {
-                if next_part.is_none() {
-                    if let Some(manual_data) = manuals.get(manual_key) {
-                        Ok(vec![ChannelCommandResponse::Result(format!(
-                            "{}({})",
-                            manual_key,
-                            manual_data.join(", ")
-                        ))])
-                    } else {
-                        Err(ChannelCommandError::NotFound)
-                    }
-                } else {
-                    Err(ChannelCommandError::InvalidFormat("HELP [<manual>]?"))
-                }
-            }
+        if !rest.is_empty() {
+            return Err(ChannelCommandError::InvalidFormat("HELP [<manual>]?"));
+        }
+
+        if let Some(manual_data) = manuals.get(manual_key) {
+            Ok(vec![ChannelCommandResponse::Result(format!(
+                "{manual_key}({})",
+                manual_data.join(", ")
+            ))])
+        } else {
+            Err(ChannelCommandError::NotFound)
         }
     }
 
     /// Parses a `"`-delimited text part (e.g. `"example"`), advancing the
     /// iterator until the end of it.
-    pub fn parse_text_part<'a>(parts: impl Iterator<Item = &'a str>) -> Option<String> {
-        // Parse text parts and nest them together
-        let mut text_raw = String::new();
-
-        for text_part in parts {
-            if !text_raw.is_empty() {
-                text_raw.push(' ');
-            }
-
-            text_raw.push_str(text_part);
-
-            // End reached? (ie. got boundary character)
-            let text_part_bytes = text_part.as_bytes();
-            let text_part_bound = text_part_bytes.len();
-
-            if text_raw.len() > 1
-                && text_part_bytes[text_part_bound - 1] as char == TEXT_PART_BOUNDARY
-            {
-                // Count the total amount of escape characters before escape (check if escape \
-                //   characters are also being escaped, or not)
-                let mut count_escapes = 0;
-
-                if text_part_bound > 1 {
-                    for index in (0..text_part_bound - 1).rev() {
-                        if text_part_bytes[index] as char != TEXT_PART_ESCAPE {
-                            break;
-                        }
-
-                        count_escapes += 1
-                    }
-                }
-
-                // Boundary is not escaped, we can stop there.
-                if count_escapes == 0 || (count_escapes % 2 == 0) {
-                    break;
-                }
-            }
+    pub fn parse_text_part(str: &str) -> Option<(String, &str)> {
+        if !str.starts_with(TEXT_PART_BOUNDARY as char) {
+            tracing::warn!("Invalid text part: {str:?}");
+            return None;
         }
 
-        // Ensure parsed text parts are valid
-        let text_bytes = text_raw.as_bytes();
-        let text_bytes_len = text_bytes.len();
+        let Some(end_index) = find_next_text_part_boundary(&str[1..]) else {
+            tracing::warn!("Invalid text part: {str:?}");
+            return None;
+        };
 
-        if text_raw.is_empty()
-            || text_bytes_len < 2
-            || text_bytes[0] as char != TEXT_PART_BOUNDARY
-            || text_bytes[text_bytes_len - 1] as char != TEXT_PART_BOUNDARY
-        {
-            tracing::warn!("Invalid text part: {text_raw:?}");
+        let (text, rest) = str.split_at(
+            end_index + 1 /* Offset by starting quote */ + 1, /* Split after the quote */
+        );
+        let text = &text[1..(text.len() - 1)];
 
-            None
+        // tracing::trace!("Parsed text part (still needs post-processing): {text:?}");
+
+        let escaped_text = unescape(text);
+
+        // tracing::trace!("Parsed text part (post-processed): {text_inner_string:?}");
+
+        // Ignore empty text.
+        // NOTE: We only trim now as unescaping might reveal more whitespaces
+        //   and cause the string to become empty.
+        if !escaped_text.trim().is_empty() {
+            Some((escaped_text, rest))
         } else {
-            // tracing::tracing!(
-            //     "parsed text parts (still needs post-processing): {text_raw:?}"
-            // );
-
-            // Return inner text (without boundary characters)
-            match str::from_utf8(&text_bytes[1..text_bytes_len - 1]) {
-                Ok(text_inner) => {
-                    let text_inner_string = unescape(text_inner.trim());
-
-                    // tracing::tracing!(
-                    //     "parsed text parts (post-processed): {text_inner_string:?}"
-                    // );
-
-                    // Text must not be empty
-                    if !text_inner_string.is_empty() {
-                        Some(text_inner_string)
-                    } else {
-                        None
-                    }
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        "Could not type-cast post-processed text parts: {:?} because: {}",
-                        text_raw,
-                        err
-                    );
-
-                    None
-                }
-            }
+            None
         }
     }
 
@@ -384,213 +326,243 @@ impl ChannelCommandBase {
     }
 }
 
+// TODO: Move this somewhere else.
+fn find_next_text_part_boundary(s: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            TEXT_PART_BOUNDARY => return Some(i),
+            TEXT_PART_ESCAPE => i += 2, // Skip the escaped byte
+            _ => i += 1,
+        }
+    }
+    None
+}
+
 impl ChannelCommandSearch {
-    pub fn dispatch_query(
-        mut parts: SplitAsciiWhitespace,
-        ctx: &ChannelMessageModeSearch,
-    ) -> ChannelResult {
-        match (
-            parts.next(),
-            parts.next(),
-            ChannelCommandBase::parse_text_part(&mut parts),
-        ) {
-            (Some(collection), Some(bucket), Some(text)) => {
-                // Generate command identifier
-                let event_id = ChannelCommandBase::generate_event_id();
+    pub fn dispatch_query(rest: &str, ctx: &ChannelMessageModeSearch) -> ChannelResult {
+        let invalid_format = || {
+            ChannelCommandError::InvalidFormat(
+                r#"QUERY <collection> <bucket> "<terms>" [LIMIT(<count>)]? [OFFSET(<count>)]? [LANG(<locale>)]?"#,
+            )
+        };
 
-                tracing::Span::current().record("event_id", tracing::field::display(&event_id));
+        let (collection, bucket, rest) = {
+            let mut parts = rest.splitn(3, ' ');
 
-                tracing::trace!(
-                    "Dispatching search query #{event_id} on collection: {collection:?} and bucket: {bucket:?}"
+            if let (Some(c), Some(b), Some(rest)) = (parts.next(), parts.next(), parts.next()) {
+                let (c, b) = StoreItemBuilder::from_depth_2(c, b)
+                    .map_err(|error| ChannelCommandError::InvalidArgument(format!("{error:?}")))?;
+
+                (c, b, rest)
+            } else {
+                return Err(invalid_format());
+            }
+        };
+
+        let Some((text, mut rest)) = ChannelCommandBase::parse_text_part(rest) else {
+            return Err(invalid_format());
+        };
+
+        if !rest.is_empty() {
+            if !rest.starts_with(' ') {
+                return Err(invalid_format());
+            };
+
+            rest = &rest[1..];
+        }
+
+        // Generate command identifier
+        let event_id = ChannelCommandBase::generate_event_id();
+
+        tracing::Span::current().record("event_id", tracing::field::display(&event_id));
+
+        tracing::trace!(
+            "Dispatching search query #{event_id} on collection: {collection:?} and bucket: {bucket:?}"
+        );
+
+        // Define query parameters
+        let mut query_params = QueryMetaData {
+            limit: ctx.search_config.query_limit_default,
+            offset: 0,
+            lang: None,
+            #[cfg(feature = "experimental-api")]
+            snippets: None,
+        };
+
+        // Parse meta parts (meta comes after text; extract meta parts second)
+        let mut last_meta_err = None;
+
+        let mut parts = rest.split_ascii_whitespace();
+
+        while let Some(meta_result) = ChannelCommandBase::parse_next_meta_parts(&mut parts) {
+            #[cfg(feature = "experimental-api")]
+            if matches!(meta_result, Ok(("WITH", _))) {
+                // NOTE: Just ignoring `WITH` is far from being the best way
+                //   to handle this, but the parsing code is so convoluted
+                //   I(@RemiBardon) don’t want to deal with it now.
+                continue;
+            }
+
+            if let Err(parse_err) = Self::handle_query_meta(meta_result, &mut query_params) {
+                last_meta_err = Some(parse_err);
+            }
+        }
+
+        let QueryMetaData {
+            limit,
+            offset,
+            lang,
+            #[cfg(feature = "experimental-api")]
+            snippets,
+        } = query_params;
+
+        if let Some(err) = last_meta_err {
+            Err(err)
+        } else if limit < 1 || limit > ctx.search_config.query_limit_maximum {
+            Err(ChannelCommandError::PolicyReject(
+                "LIMIT out of minimum/maximum bounds",
+            ))
+        } else {
+            tracing::trace!(
+                "Will search for #{event_id} with text: {text:?}, limit: {limit}, offset: {offset}, locale: <{lang:?}>"
+            );
+
+            // Commit 'search' query
+            ChannelCommandBase::commit_pending_operation("QUERY", &event_id, move || {
+                let should_cleanup = TokenLexerMode::from_query_lang(&lang).should_cleanup();
+                let preprocessor = Preprocessor::new(
+                    *ctx.tokenization_config,
+                    *ctx.normalization_config,
+                    ctx.stopwords_config.clone(),
+                    should_cleanup,
+                    should_cleanup,
                 );
+                let lang = lang.and_then(QueryGenericLang::into_lang_opt);
+                let text_lexed = preprocessor.preprocess(&text, lang);
 
-                // Define query parameters
-                let mut query_params = QueryMetaData {
-                    limit: ctx.search_config.query_limit_default,
-                    offset: 0,
-                    lang: None,
-                    #[cfg(feature = "experimental-api")]
-                    snippets: None,
-                };
+                let query_options = QueryOptions { limit, offset };
 
-                // Parse meta parts (meta comes after text; extract meta parts second)
-                let mut last_meta_err = None;
+                #[cfg(feature = "experimental-api")]
+                if let Some(snippets) = snippets {
+                    use sonic::Context as _;
 
-                while let Some(meta_result) = ChannelCommandBase::parse_next_meta_parts(&mut parts)
-                {
-                    #[cfg(feature = "experimental-api")]
-                    if matches!(meta_result, Ok(("WITH", _))) {
-                        // NOTE: Just ignoring `WITH` is far from being the best way
-                        //   to handle this, but the parsing code is so convoluted
-                        //   I(@RemiBardon) don’t want to deal with it now.
-                        continue;
-                    }
-
-                    if let Err(parse_err) = Self::handle_query_meta(meta_result, &mut query_params)
-                    {
-                        last_meta_err = Some(parse_err);
-                    }
+                    return ctx
+                        .executor
+                        .query_with_snippets(
+                            collection,
+                            bucket,
+                            text_lexed,
+                            query_options,
+                            lang,
+                            &snippets,
+                        )
+                        .and_then(|results| {
+                            serde_json::to_string(&results)
+                                .map(Some)
+                                .context("Failed serializing QUERY snippets")
+                        });
                 }
 
-                let QueryMetaData {
-                    limit,
-                    offset,
-                    lang,
-                    #[cfg(feature = "experimental-api")]
-                    snippets,
-                } = query_params;
-
-                if let Some(err) = last_meta_err {
-                    Err(err)
-                } else if limit < 1 || limit > ctx.search_config.query_limit_maximum {
-                    Err(ChannelCommandError::PolicyReject(
-                        "LIMIT out of minimum/maximum bounds",
-                    ))
-                } else {
-                    tracing::trace!(
-                        "Will search for #{event_id} with text: {text:?}, limit: {limit}, offset: {offset}, locale: <{lang:?}>"
-                    );
-
-                    let (collection, bucket) = StoreItemBuilder::from_depth_2(collection, bucket)
-                        .map_err(|error| {
-                        ChannelCommandError::InvalidArgument(format!("{error:?}"))
-                    })?;
-
-                    // Commit 'search' query
-                    ChannelCommandBase::commit_pending_operation("QUERY", &event_id, move || {
-                        let should_cleanup =
-                            TokenLexerMode::from_query_lang(&lang).should_cleanup();
-                        let preprocessor = Preprocessor::new(
-                            *ctx.tokenization_config,
-                            *ctx.normalization_config,
-                            ctx.stopwords_config.clone(),
-                            should_cleanup,
-                            should_cleanup,
-                        );
-                        let lang = lang.and_then(QueryGenericLang::into_lang_opt);
-                        let text_lexed = preprocessor.preprocess(&text, lang);
-
-                        let query_options = QueryOptions { limit, offset };
-
-                        #[cfg(feature = "experimental-api")]
-                        if let Some(snippets) = snippets {
-                            use sonic::Context as _;
-
-                            return ctx
-                                .executor
-                                .query_with_snippets(
-                                    collection,
-                                    bucket,
-                                    text_lexed,
-                                    query_options,
-                                    lang,
-                                    &snippets,
-                                )
-                                .and_then(|results| {
-                                    serde_json::to_string(&results)
-                                        .map(Some)
-                                        .context("Failed serializing QUERY snippets")
-                                });
+                ctx.executor
+                    .query(collection, bucket, text_lexed, query_options)
+                    .map(|mut results| {
+                        if results.len() == 0 {
+                            None
+                        } else {
+                            Some(results.join(" "))
                         }
-
-                        ctx.executor
-                            .query(collection, bucket, text_lexed, query_options)
-                            .map(|mut results| {
-                                if results.len() == 0 {
-                                    None
-                                } else {
-                                    Some(results.join(" "))
-                                }
-                            })
                     })
-                }
-            }
-            _ => Err(ChannelCommandError::InvalidFormat(
-                "QUERY <collection> <bucket> \"<terms>\" [LIMIT(<count>)]? [OFFSET(<count>)]? \
-                 [LANG(<locale>)]?",
-            )),
+            })
         }
     }
 
-    pub fn dispatch_suggest(
-        mut parts: SplitAsciiWhitespace,
-        ctx: &ChannelMessageModeSearch,
-    ) -> ChannelResult {
-        match (
-            parts.next(),
-            parts.next(),
-            ChannelCommandBase::parse_text_part(&mut parts),
-        ) {
-            (Some(collection), Some(bucket), Some(text)) => {
-                // Generate command identifier
-                let event_id = ChannelCommandBase::generate_event_id();
+    pub fn dispatch_suggest(rest: &str, ctx: &ChannelMessageModeSearch) -> ChannelResult {
+        let invalid_format = || {
+            ChannelCommandError::InvalidFormat(
+                r#"SUGGEST <collection> <bucket> "<word>" [LIMIT(<count>)]?"#,
+            )
+        };
 
-                tracing::Span::current().record("event_id", tracing::field::display(&event_id));
+        let (collection, bucket, rest) = {
+            let mut parts = rest.splitn(3, ' ');
 
-                tracing::trace!(
-                    "Dispatching search suggest #{event_id} on collection: {collection:?} and bucket: {bucket:?}"
+            if let (Some(c), Some(b), Some(rest)) = (parts.next(), parts.next(), parts.next()) {
+                let (c, b) = StoreItemBuilder::from_depth_2(c, b)
+                    .map_err(|error| ChannelCommandError::InvalidArgument(format!("{error:?}")))?;
+
+                (c, b, rest)
+            } else {
+                return Err(invalid_format());
+            }
+        };
+
+        let Some((text, rest)) = ChannelCommandBase::parse_text_part(rest) else {
+            return Err(invalid_format());
+        };
+
+        if !rest.is_empty() {
+            return Err(invalid_format());
+        };
+
+        // Generate command identifier
+        let event_id = ChannelCommandBase::generate_event_id();
+
+        tracing::Span::current().record("event_id", tracing::field::display(&event_id));
+
+        tracing::trace!(
+            "Dispatching search suggest #{event_id} on collection: {collection:?} and bucket: {bucket:?}"
+        );
+
+        // Define suggest parameters
+        let mut suggest_limit = ctx.search_config.suggest_limit_default;
+
+        // Parse meta parts (meta comes after text; extract meta parts second)
+        let mut last_meta_err = None;
+
+        let mut parts = rest.split_ascii_whitespace();
+
+        while let Some(meta_result) = ChannelCommandBase::parse_next_meta_parts(&mut parts) {
+            match Self::handle_suggest_meta(meta_result) {
+                Ok(Some(suggest_limit_parsed)) => suggest_limit = suggest_limit_parsed,
+                Err(parse_err) => last_meta_err = Some(parse_err),
+                _ => {}
+            }
+        }
+
+        if let Some(err) = last_meta_err {
+            Err(err)
+        } else if suggest_limit < 1 || suggest_limit > ctx.search_config.suggest_limit_maximum {
+            Err(ChannelCommandError::PolicyReject(
+                "LIMIT out of minimum/maximum bounds",
+            ))
+        } else {
+            tracing::trace!(
+                "Will suggest for #{event_id} with text: {text:?}, limit: {suggest_limit}"
+            );
+
+            // Commit 'suggest' query
+            ChannelCommandBase::commit_pending_operation("SUGGEST", &event_id, move || {
+                let preprocessor = Preprocessor::new(
+                    *ctx.tokenization_config,
+                    *ctx.normalization_config,
+                    ctx.stopwords_config.clone(),
+                    false,
+                    false,
                 );
+                let text_lexed = preprocessor.preprocess(&text, None);
 
-                // Define suggest parameters
-                let mut suggest_limit = ctx.search_config.suggest_limit_default;
-
-                // Parse meta parts (meta comes after text; extract meta parts second)
-                let mut last_meta_err = None;
-
-                while let Some(meta_result) = ChannelCommandBase::parse_next_meta_parts(&mut parts)
-                {
-                    match Self::handle_suggest_meta(meta_result) {
-                        Ok(Some(suggest_limit_parsed)) => suggest_limit = suggest_limit_parsed,
-                        Err(parse_err) => last_meta_err = Some(parse_err),
-                        _ => {}
-                    }
-                }
-
-                if let Some(err) = last_meta_err {
-                    Err(err)
-                } else if suggest_limit < 1
-                    || suggest_limit > ctx.search_config.suggest_limit_maximum
-                {
-                    Err(ChannelCommandError::PolicyReject(
-                        "LIMIT out of minimum/maximum bounds",
-                    ))
-                } else {
-                    tracing::trace!(
-                        "Will suggest for #{event_id} with text: {text:?}, limit: {suggest_limit}"
-                    );
-
-                    let (collection, bucket) = StoreItemBuilder::from_depth_2(collection, bucket)
-                        .map_err(|error| {
-                        ChannelCommandError::InvalidArgument(format!("{error:?}"))
-                    })?;
-
-                    // Commit 'suggest' query
-                    ChannelCommandBase::commit_pending_operation("SUGGEST", &event_id, move || {
-                        let preprocessor = Preprocessor::new(
-                            *ctx.tokenization_config,
-                            *ctx.normalization_config,
-                            ctx.stopwords_config.clone(),
-                            false,
-                            false,
-                        );
-                        let text_lexed = preprocessor.preprocess(&text, None);
-
-                        ctx.executor
-                            .suggest(collection, bucket, text_lexed, suggest_limit)
-                            .map(|results| results.map(|mut results| results.join(" ")))
-                    })
-                }
-            }
-            _ => Err(ChannelCommandError::InvalidFormat(
-                "SUGGEST <collection> <bucket> \"<word>\" [LIMIT(<count>)]?",
-            )),
+                ctx.executor
+                    .suggest(collection, bucket, text_lexed, suggest_limit)
+                    .map(|results| results.map(|mut results| results.join(" ")))
+            })
         }
     }
 
-    pub fn dispatch_list(
-        mut parts: SplitAsciiWhitespace,
-        ctx: &ChannelMessageModeSearch,
-    ) -> ChannelResult {
+    pub fn dispatch_list(rest: &str, ctx: &ChannelMessageModeSearch) -> ChannelResult {
+        let mut parts = rest.split_ascii_whitespace();
+
         match (parts.next(), parts.next()) {
             (Some(collection), Some(bucket)) => {
                 // Generate command identifier
@@ -647,11 +619,8 @@ impl ChannelCommandSearch {
         }
     }
 
-    pub fn dispatch_help(
-        parts: SplitAsciiWhitespace,
-        _ctx: &ChannelMessageModeSearch,
-    ) -> ChannelResult {
-        ChannelCommandBase::generic_dispatch_help(parts, &*MANUAL_MODE_SEARCH)
+    pub fn dispatch_help(rest: &str, _ctx: &ChannelMessageModeSearch) -> ChannelResult {
+        ChannelCommandBase::generic_dispatch_help(rest, &*MANUAL_MODE_SEARCH)
     }
 
     fn handle_query_meta(
@@ -809,46 +778,52 @@ impl ChannelCommandSearch {
 }
 
 impl ChannelCommandIngest {
-    pub fn dispatch_push(
-        mut parts: SplitAsciiWhitespace,
-        ctx: &ChannelMessageModeIngest,
-    ) -> ChannelResult {
+    pub fn dispatch_push(rest: &str, ctx: &ChannelMessageModeIngest) -> ChannelResult {
         let invalid_format = || {
             ChannelCommandError::InvalidFormat(
                 r#"PUSH <collection> <bucket> <object>[ <fragment>]? "<text>" [LANG(<locale>)]?"#,
             )
         };
 
-        let (Some(collection), Some(bucket), Some(object)) =
-            (parts.next(), parts.next(), parts.next())
-        else {
+        let (collection, bucket, object, fragment, rest) = {
+            let mut parts = rest.splitn(4, ' ');
+
+            if let (Some(c), Some(b), Some(o), Some(mut rest)) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
+            {
+                let mut f: Option<&str> = None;
+                if !rest.starts_with(TEXT_PART_BOUNDARY as char) {
+                    let Some((fragment, rest_)) = rest.split_once(' ') else {
+                        return Err(invalid_format());
+                    };
+
+                    f = Some(fragment);
+                    rest = rest_;
+                }
+
+                let (c, b, o, f) = StoreItemBuilder::from_depth_3_or_4(c, b, o, f)
+                    .map_err(|error| ChannelCommandError::InvalidArgument(format!("{error:?}")))?;
+
+                (c, b, o, f, rest)
+            } else {
+                return Err(invalid_format());
+            }
+        };
+
+        let Some((text, mut rest)) = ChannelCommandBase::parse_text_part(rest) else {
             return Err(invalid_format());
         };
 
-        let mut peekable_parts = parts.peekable();
+        if !rest.is_empty() {
+            if !rest.starts_with(' ') {
+                return Err(invalid_format());
+            };
 
-        let Some(next) = peekable_parts.peek() else {
-            return Err(invalid_format());
-        };
+            rest = &rest[1..];
+        }
 
-        let fragment = if next.starts_with(TEXT_PART_BOUNDARY) {
-            None
-        } else {
-            // Advance 1 part (we had only peeked).
-            peekable_parts.next()
-        };
-
-        let Some(text) = ChannelCommandBase::parse_text_part(&mut peekable_parts) else {
-            return Err(invalid_format());
-        };
-
-        // tracing::trace!(
-        //     "dispatching ingest push in collection: {}, bucket: {} and object: {}",
-        //     collection,
-        //     bucket,
-        //     object
-        // );
-        // tracing::trace!("ingest push has text: {}", text);
+        // tracing::trace!(?collection, ?bucket, ?object, "Dispatching ingest push");
+        // tracing::trace!("Ingest push has text: {text}");
 
         // Define push parameters
         let mut push_params = (None, PushOptions::default());
@@ -856,8 +831,9 @@ impl ChannelCommandIngest {
         // Parse meta parts (meta comes after text; extract meta parts second)
         let mut last_meta_err = None;
 
-        while let Some(meta_result) = ChannelCommandBase::parse_next_meta_parts(&mut peekable_parts)
-        {
+        let mut parts = rest.split_ascii_whitespace();
+
+        while let Some(meta_result) = ChannelCommandBase::parse_next_meta_parts(&mut parts) {
             if let Err(parse_err) = Self::handle_push_meta(meta_result, &mut push_params) {
                 last_meta_err = Some(parse_err);
             }
@@ -870,10 +846,6 @@ impl ChannelCommandIngest {
         }
 
         tracing::trace!("Will push for text: {text:?} with hinted locale: <{push_lang:?}>");
-
-        let (collection, bucket, oid, fragment) =
-            StoreItemBuilder::from_depth_3_or_4(collection, bucket, object, fragment)
-                .map_err(|error| ChannelCommandError::InvalidArgument(format!("{error:?}")))?;
 
         // Commit 'push' query
         ChannelCommandBase::commit_ok_operation(move || {
@@ -890,7 +862,7 @@ impl ChannelCommandIngest {
             ctx.executor.push(
                 collection,
                 bucket,
-                oid,
+                object,
                 fragment,
                 text,
                 preprocessor,
@@ -900,17 +872,13 @@ impl ChannelCommandIngest {
         })
     }
 
-    pub fn dispatch_pop(
-        _parts: SplitAsciiWhitespace,
-        _ctx: &ChannelMessageModeIngest,
-    ) -> ChannelResult {
+    pub fn dispatch_pop(_rest: &str, _ctx: &ChannelMessageModeIngest) -> ChannelResult {
         Err(ChannelCommandError::Unsupported)
     }
 
-    pub fn dispatch_count(
-        mut parts: SplitAsciiWhitespace,
-        ctx: &ChannelMessageModeIngest,
-    ) -> ChannelResult {
+    pub fn dispatch_count(rest: &str, ctx: &ChannelMessageModeIngest) -> ChannelResult {
+        let mut parts = rest.split_ascii_whitespace();
+
         match (parts.next(), parts.next(), parts.next(), parts.next()) {
             (Some(collection), Some(bucket), Some(object), None) => {
                 tracing::trace!(
@@ -964,10 +932,9 @@ impl ChannelCommandIngest {
         }
     }
 
-    pub fn dispatch_countc(
-        mut parts: SplitAsciiWhitespace,
-        ctx: &ChannelMessageModeIngest,
-    ) -> ChannelResult {
+    pub fn dispatch_countc(rest: &str, ctx: &ChannelMessageModeIngest) -> ChannelResult {
+        let mut parts = rest.split_ascii_whitespace();
+
         match (parts.next(), parts.next()) {
             (Some(collection), None) => {
                 tracing::trace!(collection, "Dispatching ingest count in collection");
@@ -986,10 +953,9 @@ impl ChannelCommandIngest {
         }
     }
 
-    pub fn dispatch_countb(
-        mut parts: SplitAsciiWhitespace,
-        ctx: &ChannelMessageModeIngest,
-    ) -> ChannelResult {
+    pub fn dispatch_countb(rest: &str, ctx: &ChannelMessageModeIngest) -> ChannelResult {
+        let mut parts = rest.split_ascii_whitespace();
+
         match (parts.next(), parts.next(), parts.next()) {
             (Some(collection), Some(bucket), None) => {
                 tracing::trace!(collection, bucket, "Dispatching ingest count in bucket");
@@ -1010,10 +976,9 @@ impl ChannelCommandIngest {
         }
     }
 
-    pub fn dispatch_counto(
-        mut parts: SplitAsciiWhitespace,
-        ctx: &ChannelMessageModeIngest,
-    ) -> ChannelResult {
+    pub fn dispatch_counto(rest: &str, ctx: &ChannelMessageModeIngest) -> ChannelResult {
+        let mut parts = rest.split_ascii_whitespace();
+
         match (parts.next(), parts.next(), parts.next(), parts.next()) {
             (Some(collection), Some(bucket), Some(object), None) => {
                 tracing::trace!(
@@ -1041,10 +1006,9 @@ impl ChannelCommandIngest {
         }
     }
 
-    pub fn dispatch_flushc(
-        mut parts: SplitAsciiWhitespace,
-        ctx: &ChannelMessageModeIngest,
-    ) -> ChannelResult {
+    pub fn dispatch_flushc(rest: &str, ctx: &ChannelMessageModeIngest) -> ChannelResult {
+        let mut parts = rest.split_ascii_whitespace();
+
         match (parts.next(), parts.next()) {
             (Some(collection), None) => {
                 tracing::trace!(collection, "Dispatching ingest flush collection");
@@ -1063,10 +1027,9 @@ impl ChannelCommandIngest {
         }
     }
 
-    pub fn dispatch_flushb(
-        mut parts: SplitAsciiWhitespace,
-        ctx: &ChannelMessageModeIngest,
-    ) -> ChannelResult {
+    pub fn dispatch_flushb(rest: &str, ctx: &ChannelMessageModeIngest) -> ChannelResult {
+        let mut parts = rest.split_ascii_whitespace();
+
         match (parts.next(), parts.next(), parts.next()) {
             (Some(collection), Some(bucket), None) => {
                 tracing::trace!(collection, bucket, "Dispatching ingest flush bucket");
@@ -1087,10 +1050,9 @@ impl ChannelCommandIngest {
         }
     }
 
-    pub fn dispatch_flusho(
-        mut parts: SplitAsciiWhitespace,
-        ctx: &ChannelMessageModeIngest,
-    ) -> ChannelResult {
+    pub fn dispatch_flusho(rest: &str, ctx: &ChannelMessageModeIngest) -> ChannelResult {
+        let mut parts = rest.split_ascii_whitespace();
+
         match (parts.next(), parts.next(), parts.next(), parts.next()) {
             (Some(collection), Some(bucket), Some(object), None) => {
                 tracing::trace!(
@@ -1118,10 +1080,9 @@ impl ChannelCommandIngest {
         }
     }
 
-    pub fn dispatch_flushf(
-        mut parts: SplitAsciiWhitespace,
-        ctx: &ChannelMessageModeIngest,
-    ) -> ChannelResult {
+    pub fn dispatch_flushf(rest: &str, ctx: &ChannelMessageModeIngest) -> ChannelResult {
+        let mut parts = rest.split_ascii_whitespace();
+
         match (
             parts.next(),
             parts.next(),
@@ -1156,11 +1117,8 @@ impl ChannelCommandIngest {
         }
     }
 
-    pub fn dispatch_help(
-        parts: SplitAsciiWhitespace,
-        _ctx: &ChannelMessageModeIngest,
-    ) -> ChannelResult {
-        ChannelCommandBase::generic_dispatch_help(parts, &*MANUAL_MODE_INGEST)
+    pub fn dispatch_help(rest: &str, _ctx: &ChannelMessageModeIngest) -> ChannelResult {
+        ChannelCommandBase::generic_dispatch_help(rest, &*MANUAL_MODE_INGEST)
     }
 
     fn handle_push_meta(
@@ -1227,10 +1185,9 @@ impl ChannelCommandIngest {
 }
 
 impl ChannelCommandControl {
-    pub fn dispatch_trigger(
-        mut parts: SplitAsciiWhitespace,
-        ctx: &ChannelMessageModeControl,
-    ) -> ChannelResult {
+    pub fn dispatch_trigger(rest: &str, ctx: &ChannelMessageModeControl) -> ChannelResult {
+        let mut parts = rest.split_ascii_whitespace();
+
         match (parts.next(), parts.next(), parts.next()) {
             (None, _, _) => Ok(vec![ChannelCommandResponse::Result(format!(
                 "actions({})",
@@ -1366,41 +1323,36 @@ impl ChannelCommandControl {
         }
     }
 
-    pub fn dispatch_info(
-        mut parts: SplitAsciiWhitespace,
-        ctx: &ChannelMessageModeControl,
-    ) -> ChannelResult {
-        match parts.next() {
-            None => {
-                let ChannelStatistics {
-                    uptime,
-                    clients_connected,
-                    commands_new,
-                    commands_total,
-                    command_latency_best,
-                    command_latency_worst,
-                    kv_open_count,
-                    fst_open_count,
-                    fst_consolidate_count,
-                } = ChannelStatistics::gather(&ctx.executor.kv_pool, &ctx.executor.fst_pool);
+    pub fn dispatch_info(rest: &str, ctx: &ChannelMessageModeControl) -> ChannelResult {
+        if rest.is_empty() {
+            let ChannelStatistics {
+                uptime,
+                clients_connected,
+                commands_new,
+                commands_total,
+                command_latency_best,
+                command_latency_worst,
+                kv_open_count,
+                fst_open_count,
+                fst_consolidate_count,
+            } = ChannelStatistics::gather(&ctx.executor.kv_pool, &ctx.executor.fst_pool);
 
-                Ok(vec![ChannelCommandResponse::Result(format!(
-                    "uptime({uptime}) clients_connected({clients_connected}) \
+            Ok(vec![ChannelCommandResponse::Result(format!(
+                "uptime({uptime}) clients_connected({clients_connected}) \
                     commands_new({commands_new}) commands_total({commands_total}) \
                     command_latency_best({command_latency_best}) command_latency_worst({command_latency_worst}) \
                     kv_open_count({kv_open_count}) \
                     fst_open_count({fst_open_count}) fst_consolidate_count({fst_consolidate_count})"
-                ))])
-            }
-            _ => Err(ChannelCommandError::InvalidFormat("INFO")),
+            ))])
+        } else {
+            Err(ChannelCommandError::InvalidFormat("INFO"))
         }
     }
 
     #[cfg(feature = "experimental-api")]
-    pub fn dispatch_info_reset(
-        mut parts: SplitAsciiWhitespace,
-        ctx: &ChannelMessageModeControl,
-    ) -> ChannelResult {
+    pub fn dispatch_info_reset(rest: &str, ctx: &ChannelMessageModeControl) -> ChannelResult {
+        let mut parts = rest.split_ascii_whitespace();
+
         match parts.next() {
             None => {
                 ChannelStatistics::reset(&ctx.executor);
@@ -1412,11 +1364,10 @@ impl ChannelCommandControl {
     }
 
     #[cfg(feature = "experimental-api")]
-    pub fn dispatch_config(
-        mut parts: SplitAsciiWhitespace,
-        ctx: &ChannelMessageModeControl,
-    ) -> ChannelResult {
+    pub fn dispatch_config(rest: &str, ctx: &ChannelMessageModeControl) -> ChannelResult {
         const FORMAT: &str = "CONFIG <collection> (SET <key=value>...|RESET [key]...)";
+
+        let mut parts = rest.split_ascii_whitespace();
 
         let Some(collection) = parts.next() else {
             return Err(ChannelCommandError::InvalidFormat(FORMAT));
@@ -1437,11 +1388,8 @@ impl ChannelCommandControl {
         }
     }
 
-    pub fn dispatch_help(
-        parts: SplitAsciiWhitespace,
-        _ctx: &ChannelMessageModeControl,
-    ) -> ChannelResult {
-        ChannelCommandBase::generic_dispatch_help(parts, &*MANUAL_MODE_CONTROL)
+    pub fn dispatch_help(rest: &str, _ctx: &ChannelMessageModeControl) -> ChannelResult {
+        ChannelCommandBase::generic_dispatch_help(rest, &*MANUAL_MODE_CONTROL)
     }
 }
 
