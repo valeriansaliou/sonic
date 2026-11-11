@@ -426,6 +426,8 @@ impl sonic::executor::DynamicConfig for DynamicConfig {
             options.increase_parallelism(i32::from(*cores));
             options.set_max_background_jobs(i32::from(*cores) + config.max_flushes.unwrap_or(1));
             options.set_max_subcompactions(u32::from(*cores));
+
+            // options.enable_statistics();
         }
 
         let DynamicConfigRocksDb {

@@ -21,7 +21,7 @@ use std::time::Instant;
 
 use hashbrown::HashMap;
 use lru::LruCache;
-use rocksdb::{DB, WriteBatch};
+use rocksdb::WriteBatch;
 use zerocopy::IntoBytes;
 
 use crate::Context as _;
@@ -30,7 +30,7 @@ use crate::store::kv::merge::TF_TOMBSTONE;
 pub use crate::store::rocksdb::pool::{GenericKvStorePool, KvStoreId};
 use crate::store::rocksdb::{
     CF_CREATED_ON_OPEN, DEFAULT_CF_NAME, GenericRocksDbStore, GenericRocksDbStorePub,
-    RocksDbWriteOptionsBuilder,
+    RocksDbHandle, RocksDbWriteOptionsBuilder,
 };
 use crate::store::types::*;
 use crate::util::{impl_transparent_wrapper_utils, usize_to_u64};
@@ -68,7 +68,7 @@ type ColumnFamilyRef<'a> = &'a rocksdb::ColumnFamily;
 pub struct KvStorePoolStats {}
 
 pub struct KvStore {
-    database: DB,
+    database: RocksDbHandle,
     last_used: RwLock<Instant>,
     last_flushed: RwLock<Instant>,
     pub lock: RwLock<()>,
@@ -166,7 +166,7 @@ impl GenericRocksDbStore for KvStore {
         store_id: &KvStoreId,
         config: &crate::config::KvStoreConfig,
         dyn_config: Option<&dyn crate::DynamicConfig>,
-    ) -> Result<DB, crate::Error> {
+    ) -> Result<RocksDbHandle, crate::Error> {
         tracing::debug!("Opening KV store…");
 
         let base_options = rocksdb::Options::from(&config.database);
@@ -229,14 +229,20 @@ impl GenericRocksDbStore for KvStore {
         }
 
         // Open database connection.
-        let db =
-            DB::open_cf_descriptors(&db_options, config.store_path(&store_id), cf_descriptors)?;
+        let db = rocksdb::DB::open_cf_descriptors(
+            &db_options,
+            config.store_path(&store_id),
+            cf_descriptors,
+        )?;
 
-        Ok(db)
+        Ok(RocksDbHandle {
+            conn: db,
+            opts: db_options,
+        })
     }
 
     fn new(
-        db: DB,
+        db: RocksDbHandle,
         write_options_builder: RocksDbWriteOptionsBuilder,
         pool_stats: Arc<Self::PoolStats>,
     ) -> Self {
@@ -255,8 +261,8 @@ impl GenericRocksDbStore for KvStore {
         }
     }
 
-    fn database(&self) -> &DB {
-        &self.database
+    fn database(&self) -> &rocksdb::DB {
+        &self.database.conn
     }
 
     fn write_options_builder(&self) -> &RocksDbWriteOptionsBuilder {
@@ -326,9 +332,9 @@ impl<'db> KvRepositoryRead<'db> {
         K::Value<'db>: TryFromKvValue<rocksdb::DBPinnableSlice<'a>>,
     {
         let value_res = if let Some(cf) = cf {
-            self.store.database.get_pinned_cf(cf, key.to_bytes())
+            self.store.database().get_pinned_cf(cf, key.to_bytes())
         } else {
-            self.store.database.get_pinned(key.to_bytes())
+            self.store.database().get_pinned(key.to_bytes())
         }
         .context("Error getting value")?;
 
@@ -404,7 +410,7 @@ impl<'db> KvRepositoryRead<'db> {
             term_hash,
         };
 
-        match self.store.database.get_pinned(store_key.to_bytes()) {
+        match self.store.database().get_pinned(store_key.to_bytes()) {
             Ok(Some(value)) => {
                 usize_to_u64(value.len()) / usize_to_u64(size_of::<TermToIidsEntry>())
             }
@@ -432,7 +438,7 @@ impl<'db> KvRepositoryRead<'db> {
             oid,
         };
 
-        let cf_handle = (self.store.database)
+        let cf_handle = (self.store.database())
             .cf_handle(READ_ON_PUSH_CF_NAME)
             .expect(CF_CREATED_ON_OPEN);
 
@@ -459,7 +465,7 @@ impl<'db> KvRepositoryRead<'db> {
             iid,
         };
 
-        let cf_handle = (self.store.database)
+        let cf_handle = (self.store.database())
             .cf_handle(INCOMPRESSIBLE_CF_NAME)
             .expect(CF_CREATED_ON_OPEN);
 
@@ -537,7 +543,7 @@ impl<'db> KvRepositoryRead<'db> {
             fragment_oid,
         };
 
-        let cf_handle = (self.store.database)
+        let cf_handle = (self.store.database())
             .cf_handle(READ_ON_PUSH_CF_NAME)
             .expect(CF_CREATED_ON_OPEN);
 
@@ -635,7 +641,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
             meta: keys::bucket_meta::IidIncr,
         };
 
-        let cf_handle = (self.store.database)
+        let cf_handle = (self.store.database())
             .cf_handle(READ_ON_PUSH_CF_NAME)
             .expect(CF_CREATED_ON_OPEN);
 
@@ -756,7 +762,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
             oid,
         };
 
-        let cf_handle = (self.store.database)
+        let cf_handle = (self.store.database())
             .cf_handle(READ_ON_PUSH_CF_NAME)
             .expect(CF_CREATED_ON_OPEN);
 
@@ -769,7 +775,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
             oid,
         };
 
-        let cf_handle = (self.store.database)
+        let cf_handle = (self.store.database())
             .cf_handle(READ_ON_PUSH_CF_NAME)
             .expect(CF_CREATED_ON_OPEN);
 
@@ -808,7 +814,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
         // Encode iterator into storage serialized format.
         let terms = terms.map(IidToTermsEntry::new).collect::<Vec<_>>();
 
-        let cf_handle = (self.store.database)
+        let cf_handle = (self.store.database())
             .cf_handle(INCOMPRESSIBLE_CF_NAME)
             .expect(CF_CREATED_ON_OPEN);
 
@@ -835,7 +841,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
         let new_terms: Vec<IidToTermsEntry> =
             new_terms.into_iter().map(IidToTermsEntry::new).collect();
 
-        let cf_handle = (self.store.database)
+        let cf_handle = (self.store.database())
             .cf_handle(INCOMPRESSIBLE_CF_NAME)
             .expect(CF_CREATED_ON_OPEN);
 
@@ -848,7 +854,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
             iid,
         };
 
-        let cf_handle = (self.store.database)
+        let cf_handle = (self.store.database())
             .cf_handle(INCOMPRESSIBLE_CF_NAME)
             .expect(CF_CREATED_ON_OPEN);
 
@@ -880,7 +886,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
             meta: keys::object_meta::IidIncr,
         };
 
-        let cf_handle = (self.store.database)
+        let cf_handle = (self.store.database())
             .cf_handle(READ_ON_PUSH_CF_NAME)
             .expect(CF_CREATED_ON_OPEN);
 
@@ -1009,7 +1015,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
             fragment_oid,
         };
 
-        let cf_handle = (self.store.database)
+        let cf_handle = (self.store.database())
             .cf_handle(READ_ON_PUSH_CF_NAME)
             .expect(CF_CREATED_ON_OPEN);
 
@@ -1029,7 +1035,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
             fragment_oid,
         };
 
-        let cf_handle = (self.store.database)
+        let cf_handle = (self.store.database())
             .cf_handle(READ_ON_PUSH_CF_NAME)
             .expect(CF_CREATED_ON_OPEN);
 

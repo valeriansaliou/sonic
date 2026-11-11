@@ -24,6 +24,19 @@ pub(crate) use self::util::Direction;
 pub const DEFAULT_CF_NAME: &str = "default";
 pub(super) const CF_CREATED_ON_OPEN: &str = "Column families should be created on database open";
 
+pub struct RocksDbHandle {
+    pub conn: rocksdb::DB,
+    pub opts: rocksdb::Options,
+}
+
+impl Drop for RocksDbHandle {
+    fn drop(&mut self) {
+        if let Some(stats) = self.opts.get_statistics() {
+            tracing::info!(target: "rocksdb::statistics", path = ?self.conn.path(), "RocksDB statistics:\n{stats}");
+        }
+    }
+}
+
 pub trait GenericRocksDbStorePub {
     type PoolStats: Default;
 }
@@ -33,10 +46,10 @@ pub(super) trait GenericRocksDbStore: GenericStore + GenericRocksDbStorePub {
         store_id: &pool::KvStoreId,
         config: &crate::config::KvStoreConfig,
         dyn_config: Option<&dyn crate::DynamicConfig>,
-    ) -> Result<rocksdb::DB, crate::Error>;
+    ) -> Result<RocksDbHandle, crate::Error>;
 
     fn new(
-        db: rocksdb::DB,
+        db: RocksDbHandle,
         write_options_builder: RocksDbWriteOptionsBuilder,
         pool_stats: Arc<Self::PoolStats>,
     ) -> Self;
@@ -376,5 +389,15 @@ impl From<&RocksDbDatabaseConfig> for rocksdb::Options {
         db_options.set_env(&env);
 
         db_options
+    }
+}
+
+// MARK: - Boilerplate
+
+impl std::fmt::Debug for RocksDbHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RocksDbHandle")
+            .field("conn", &self.conn)
+            .finish_non_exhaustive()
     }
 }

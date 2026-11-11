@@ -13,7 +13,7 @@ use crate::Leveled;
 use crate::store::generic::*;
 pub use crate::store::rocksdb::pool::{GenericKvStorePool, KvStoreId};
 use crate::store::rocksdb::{
-    GenericRocksDbStore, GenericRocksDbStorePub, RocksDbWriteOptionsBuilder,
+    GenericRocksDbStore, GenericRocksDbStorePub, RocksDbHandle, RocksDbWriteOptionsBuilder,
 };
 use crate::store::types::*;
 use crate::util::impl_int_enum;
@@ -23,7 +23,7 @@ pub type ObjectStorePool = GenericKvStorePool<ObjectStore>;
 // MARK: - Store
 
 pub struct ObjectStore {
-    database: rocksdb::DB,
+    database: RocksDbHandle,
     last_used: RwLock<Instant>,
     last_flushed: RwLock<Instant>,
     pub lock: RwLock<()>,
@@ -53,7 +53,7 @@ impl GenericRocksDbStore for ObjectStore {
         store_id: &KvStoreId,
         config: &crate::config::KvStoreConfig,
         dyn_config: Option<&dyn crate::DynamicConfig>,
-    ) -> Result<rocksdb::DB, crate::Error> {
+    ) -> Result<RocksDbHandle, crate::Error> {
         tracing::debug!("Opening Object store…");
 
         // Configure database options.
@@ -66,11 +66,16 @@ impl GenericRocksDbStore for ObjectStore {
         }
 
         // Open database connection.
-        rocksdb::DB::open(&db_options, config.store_path(store_id)).as_error()
+        let conn = rocksdb::DB::open(&db_options, config.store_path(store_id)).as_error()?;
+
+        Ok(RocksDbHandle {
+            conn,
+            opts: db_options,
+        })
     }
 
     fn new(
-        db: rocksdb::DB,
+        db: RocksDbHandle,
         write_options_builder: RocksDbWriteOptionsBuilder,
         _pool_stats: Arc<Self::PoolStats>,
     ) -> Self {
@@ -86,7 +91,7 @@ impl GenericRocksDbStore for ObjectStore {
     }
 
     fn database(&self) -> &rocksdb::DB {
-        &self.database
+        &self.database.conn
     }
 
     fn write_options_builder(&self) -> &RocksDbWriteOptionsBuilder {
@@ -190,7 +195,7 @@ impl<'a> ObjectRepository<'a> {
     ) -> Result<Option<impl AsRef<[u8]> + use<'a>>, rocksdb::Error> {
         let store_key: Vec<u8> = keys::object_key(&self.bucket, oid, fragment_oid);
 
-        self.store.database.get_pinned(&store_key)
+        self.store.database().get_pinned(&store_key)
     }
 }
 

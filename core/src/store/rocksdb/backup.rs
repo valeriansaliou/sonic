@@ -137,7 +137,7 @@ impl<Store: GenericRocksDbStore> GenericKvStorePool<Store> {
 
                 drop(dyn_confs);
 
-                kv_backup_engine.create_new_backup(&origin_kv)
+                kv_backup_engine.create_new_backup(&origin_kv.conn)
             }
         }
         .context("database backup failure")?;
