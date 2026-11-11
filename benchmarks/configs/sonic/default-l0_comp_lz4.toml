@@ -1,0 +1,7 @@
+[store.kv.database]
+level_zero_compression_type = "lz4"
+blob_compression_type = "lz4"
+
+[store.object.database]
+level_zero_compression_type = "lz4"
+blob_compression_type = "lz4"
