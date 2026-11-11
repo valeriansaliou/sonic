@@ -5,31 +5,50 @@
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
 pub fn unescape(text: &str) -> String {
-    // Pre-reserve a byte-aware required capacity as to avoid heap resizes (30% performance \
-    //   gain relative to initializing this with a zero-capacity)
-    let mut unescaped = String::with_capacity(text.as_bytes().len());
-    let mut characters = text.chars();
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
 
-    while let Some(character) = characters.next() {
-        if character == '\\' {
-            // Found escaped character
-            match characters.next() {
-                Some('n') => unescaped.push('\n'),
-                Some('\"') => unescaped.push('\"'),
-                Some('r') => { /* Dismiss `\r` */ }
-                Some(c) => {
-                    // Preserve unknown escape sequences verbatim.
-                    unescaped.push(character);
-                    unescaped.push(c);
-                }
-                None => unescaped.push(character),
-            };
-        } else {
-            unescaped.push(character);
+    while let Some(i) = rest.find('\\') {
+        // Bulk copy up to the backslash.
+        out.push_str(&rest[..i]);
+        rest = &rest[(i + 1)..];
+
+        match rest.as_bytes().first() {
+            // Unescape `\n`.
+            Some(b'n') => {
+                out.push('\n');
+                rest = &rest[1..];
+            }
+
+            // Unescape `\"`.
+            Some(b'"') => {
+                out.push('"');
+                rest = &rest[1..];
+            }
+
+            // Dismiss `\r`.
+            Some(b'r') => rest = &rest[1..],
+
+            // Preserve unknown escape sequences verbatim.
+            // NOTE: We mustn’t advance with `rest = &rest[1..]` here, as
+            //   we have no guarantee `rest[1]` is a Unicode char boundary.
+            //   The character will be copied in the next bulk pass.
+            Some(_) => out.push('\\'),
+
+            // Ignore any trailing backslash.
+            // This should never happen as escaped text is always surrounded by
+            // `"`, and a trailing backslash here would mean we split on an
+            // escaped quote (which shouldn’t happen).
+            None => tracing::error!(
+                ?text,
+                "Text has trailing backslash, this should not happen."
+            ),
         }
     }
 
-    unescaped
+    out.push_str(rest);
+
+    out
 }
 
 #[cfg(test)]
