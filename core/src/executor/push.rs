@@ -47,9 +47,7 @@ impl super::Executor {
 
         tracing::Span::current().record("input_len", text.len());
 
-        let mut multipart_context = self.multipart_push_context.lock().unwrap();
-
-        let (text, assume_new) = match *multipart_context {
+        let (text, assume_new) = match self.multipart_push_context {
             // Received first chunk: initiate multipart context.
             None if options.is_incomplete => {
                 let original_text: String = match options.capacity {
@@ -61,7 +59,7 @@ impl super::Executor {
                     None => text_ref.into(),
                 };
 
-                *multipart_context = Some(MultipartPushContext {
+                self.multipart_push_context = Some(MultipartPushContext {
                     object: object_oid.to_string(),
                     fragment: fragment_oid.map(|oid| oid.to_string()),
                     // `NEW` in any multipart chunk is considered `NEW` on commit.
@@ -97,7 +95,7 @@ impl super::Executor {
                     // NOTE: Doing it now is very important, otherwise a multipart push of
                     //   an object/fragment containing only ignored Unicode chars or stopwords
                     //   would cause the next request to fail (it has been observed)!
-                    *multipart_context = None;
+                    self.multipart_push_context = None;
 
                     // Proceed with the rest of the code.
                     (Cow::Owned(text), assume_new)
@@ -133,7 +131,7 @@ impl super::Executor {
                 .into();
 
                 // Clear multipart context.
-                *multipart_context = None;
+                self.multipart_push_context = None;
 
                 return Err(error);
             }

@@ -6,7 +6,7 @@
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard};
+use std::sync::{Arc, RwLock, RwLockReadGuard};
 
 use crate::store::kv::KvStoreId;
 use crate::store::{AsCollectionHash, GenericIid, GenericOid, GenericOidOwned, StoreItemPart};
@@ -46,9 +46,9 @@ pub struct Executor {
     ///
     /// To fix it, we keep track of the last “assumed new” OID and its IID so
     /// we can reuse it on subsequent `PUSH … NEW` requests.
-    last_assumed_new_oid: RwLock<Option<(GenericOidOwned, GenericIid)>>,
+    last_assumed_new_oid: Option<(GenericOidOwned, GenericIid)>,
 
-    multipart_push_context: Mutex<Option<MultipartPushContext>>,
+    multipart_push_context: Option<MultipartPushContext>,
 }
 
 impl Executor {
@@ -65,16 +65,14 @@ impl Executor {
             fst_pool,
             object_store_pool,
             dynamic_conf_store,
-            last_assumed_new_oid: RwLock::new(None),
-            multipart_push_context: Mutex::new(None),
+            last_assumed_new_oid: None,
+            multipart_push_context: None,
         }
     }
 }
 
 impl std::fmt::Debug for Executor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        use crate::util::fmt::{AsPrettyMutex, AsPrettyRwLock};
-
         // NOTE: Deconstructing to future-proof this function.
         let Self {
             kv_pool,
@@ -93,14 +91,8 @@ impl std::fmt::Debug for Executor {
             .field("fst_pool", fst_pool)
             .field("object_store_pool", object_store_pool)
             .field("dynamic_conf_store", dynamic_conf_store)
-            .field(
-                "last_assumed_new_oid",
-                &AsPrettyRwLock(last_assumed_new_oid),
-            )
-            .field(
-                "multipart_push_context",
-                &AsPrettyMutex(multipart_push_context),
-            )
+            .field("last_assumed_new_oid", last_assumed_new_oid)
+            .field("multipart_push_context", multipart_push_context)
             .finish_non_exhaustive()
     }
 }
