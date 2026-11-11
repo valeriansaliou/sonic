@@ -5,7 +5,6 @@
 // Copyright: 2026, Rémi Bardon <remi@remibardon.name>
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
-use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::result::Result;
@@ -150,99 +149,63 @@ impl ChannelHandle {
     }
 
     fn handle_stream(&self, mode: ChannelMode, mut stream: TcpStream) -> Result<(), sonic::Error> {
-        // Initialize packet buffer
-        // TODO(perf): Rework to use index lookup instead of byte-per-byte processing.
-        let mut ring_buffer: VecDeque<u8> = VecDeque::with_capacity(BUFFER_SIZE);
+        const SEP: u8 = BUFFER_LINE_SEPARATOR as u8;
+
+        #[derive(Debug, thiserror::Error)]
+        #[error("Buffer overflow: Separator {BUFFER_LINE_SEPARATOR:?} not found after {0} bytes")]
+        struct BufferOverflow(usize);
+
+        let mut buf: Vec<u8> = Vec::with_capacity(BUFFER_SIZE);
 
         // TODO(perf): Differenciate chunk size (this buffer) from max line
         //   buffer (ring buffer above) and bench if performance is better with
         //   a small chunk buffer but a large ring buffer. IMO(@RemiBardon) it
         //   could be.
-        let mut read = [0; BUFFER_SIZE];
+        let mut read = [0u8; BUFFER_SIZE];
 
         // Wait for incoming messages
         'handler: loop {
-            match stream.read(&mut read) {
-                Ok(n) => {
-                    // Should close?
-                    if n == 0 {
-                        break 'handler Ok(());
-                    }
+            let n = stream.read(&mut read)?;
 
-                    let read = &read[..n];
+            // Should close?
+            if n == 0 {
+                break 'handler Ok(());
+            }
 
-                    let (mut chunk, mut read_remaining) =
-                        read.split_at(read.len().min(BUFFER_SIZE - ring_buffer.len()));
+            let read = &read[..n];
 
-                    // Add chunk to buffer
-                    ring_buffer.extend(chunk);
-                    assert!(ring_buffer.len() <= BUFFER_SIZE);
+            // Anything already in `buf` is an incomplete line with no separator,
+            // so only the newly read bytes need scanning.
+            let mut cursor = buf.len();
+            buf.extend_from_slice(read);
 
-                    // Handle full lines from buffer (keep the last incomplete line in buffer)
-                    {
-                        let mut processed_line = Vec::with_capacity(MAX_LINE_SIZE);
+            let mut line_start = 0;
+            while let Some(sep_pos) = buf[cursor..].iter().position(|&b| b == SEP) {
+                let line_end = cursor + sep_pos;
 
-                        while let Some(byte) = ring_buffer.pop_front() {
-                            // Commit line and start a new one?
-                            if byte == BUFFER_LINE_SEPARATOR as u8 {
-                                if self.on_message(&mode, &stream, &processed_line)
-                                    == ChannelMessageResult::Close
-                                {
-                                    // Should close?
-                                    break 'handler Ok(());
-                                }
+                let line = &buf[line_start..line_end];
 
-                                // Important: clear the contents of the line, as it has just been \
-                                //   processed.
-                                processed_line.clear();
-
-                                (chunk, read_remaining) = read_remaining.split_at(
-                                    read_remaining.len().min(BUFFER_SIZE - ring_buffer.len()),
-                                );
-
-                                // Add chunk to buffer
-                                ring_buffer.extend(chunk);
-                                assert!(ring_buffer.len() <= BUFFER_SIZE);
-                            } else {
-                                // Append current byte to processed line
-                                processed_line.push(byte);
-                            }
-                        }
-
-                        // Incomplete line remaining? Put it back in buffer.
-                        if !processed_line.is_empty() {
-                            ring_buffer.extend(processed_line);
-                            assert!(ring_buffer.len() <= BUFFER_SIZE);
-                        }
-                    }
-
-                    // Check for buffer overflow.
-                    // NOTE: To avoid a needless read of `MAX_LINE_SIZE` bytes,
-                    //   we also ensure there is enough space for the line
-                    //   separator. If there isn’t, next loop cycle will abort
-                    //   because the line is too long anyway.
-                    if (ring_buffer.len() + read_remaining.len()) <= MAX_LINE_SIZE {
-                        ring_buffer.extend(read_remaining);
-                    } else {
-                        // Do not continue, as there is too much pending data
-                        // in the buffer. Most likely the client does not
-                        // implement a proper back-pressure management system,
-                        // thus we terminate it.
-
-                        #[derive(Debug, thiserror::Error)]
-                        #[error(
-                            "Buffer overflow: Separator {BUFFER_LINE_SEPARATOR:?} not found after {1} bytes (read {0})"
-                        )]
-                        struct BufferOverflow(usize, usize);
-
-                        break 'handler Err(BufferOverflow(
-                            ring_buffer.len() + read_remaining.len(),
-                            ring_buffer.len(),
-                        ))
-                        .as_warn();
-                    }
+                // The line plus its separator must fit in MAX_LINE_SIZE.
+                // `line_start == 0` covers lines that began in a previous read.
+                if line.len() > MAX_LINE_SIZE {
+                    break 'handler Err(BufferOverflow(line.len())).as_warn();
                 }
-                Err(err) => break 'handler Err(sonic::Error::from(err)),
+
+                if self.on_message(&mode, &stream, line) == ChannelMessageResult::Close {
+                    // Should close?
+                    break 'handler Ok(());
+                }
+
+                line_start = line_end + 1;
+                cursor = line_start;
+            }
+
+            // Drop processed lines, keep the incomplete tail.
+            buf.drain(..line_start);
+
+            // Too much pending data without a separator: client ignores back-pressure.
+            if buf.len() > MAX_LINE_SIZE {
+                break 'handler Err(BufferOverflow(buf.len())).as_warn();
             }
         }
     }
