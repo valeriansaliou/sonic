@@ -214,6 +214,14 @@ pub fn ingest_parallel_raw<T: Ingestable>(
                 _ => unreachable!(),
             });
         };
+        if let Some(mut json) = config.preset_bulk_load.clone() {
+            let dyn_config = serde_json::json!({ "total_bytes": total_bytes });
+
+            (json.as_object_mut().unwrap()).extend(dyn_config.as_object().unwrap().clone());
+
+            new_conf.bulk_load_preset_options =
+                Some(serde_json::from_value::<BulkLoadPresetOptions>(json).unwrap());
+        }
 
         global_executor
             .set_dynamic_conf(COLLECTION.into(), Arc::new(new_conf))
