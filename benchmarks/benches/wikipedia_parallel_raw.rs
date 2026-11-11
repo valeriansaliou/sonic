@@ -115,7 +115,7 @@ fn criterion_benchmark(c: &mut Criterion) {
                     let mut elapsed_total = Duration::ZERO;
 
                     for _i in 0..iters {
-                        let stats = ingest_parallel_raw(&bench_name, &config, sonic_conf_path, nchannels, articles(), articles_count, constant!(NBUCKETS, default: 2048),);
+                        let stats = ingest_parallel_raw(&bench_name, &config, sonic_conf_path, nchannels, articles(), articles_count, total_bytes, constant!(NBUCKETS, default: 2048));
 
                         elapsed_total += stats.elapsed_total;
 
@@ -147,6 +147,7 @@ fn criterion_benchmark(c: &mut Criterion) {
 criterion_group!(benches, criterion_benchmark);
 criterion_main!(benches);
 
+#[allow(clippy::too_many_arguments, reason = "It’s benchmark code")]
 pub fn ingest_parallel_raw<T: Ingestable>(
     _bench_name: &str,
     config: &ParallelBenchmarkConfig,
@@ -154,6 +155,7 @@ pub fn ingest_parallel_raw<T: Ingestable>(
     nchannels: usize,
     articles_iter: impl Iterator<Item = T> + Send + 'static,
     articles_count: usize,
+    total_bytes: u64,
     bucket_count: usize,
 ) -> IngestStats {
     const COLLECTION: &str = "wikipedia";

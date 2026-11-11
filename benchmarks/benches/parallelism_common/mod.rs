@@ -36,6 +36,7 @@ use sonic_benchmarks::util::logging::SERVER_LOG_LEVEL;
 use sonic_benchmarks::util::random::{SplitMix64, build_dictionary};
 
 use crate::common::{BENCH_DATA_PATH, SONIC_BENCH_PASSWORD, profiling_output};
+use crate::parallelism_common::prefetch::spawn_prefetcher;
 
 static DICTIONARY: LazyLock<Vec<String>> = LazyLock::new(|| {
     build_dictionary(
@@ -230,7 +231,15 @@ pub fn ingest_parallel_inner<T: Ingestable>(
 
     tracing::info!("Ingesting…");
 
-    let articles = Arc::new(Mutex::new(articles_iter.enumerate()));
+    let (articles, loader) = spawn_prefetcher(100000, || {
+        let mut src = articles_iter.enumerate();
+        move || src.next()
+    });
+
+    // Optional warm-up so the benchmark never starts on an empty buffer.
+    while articles.buffered() < 100000 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 
     let ingested_count: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
     let ingested_bytes: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
@@ -240,7 +249,7 @@ pub fn ingest_parallel_inner<T: Ingestable>(
     let mut ingest_duration = (0..nchannels)
         .map(|i| {
             std::thread::Builder::new().name(format!("thread-{i}")).spawn({
-                let articles = Arc::clone(&articles);
+                let mut articles = articles.clone();
                 let addr = ctx.addr;
                 let multiplexer = Arc::clone(&ctx.multiplexer);
                 let ingested_count = Arc::clone(&ingested_count);
@@ -257,16 +266,6 @@ pub fn ingest_parallel_inner<T: Ingestable>(
                     // Ensure Sonic is running fine.
                     channel.ping().unwrap();
 
-                    /// Helper function which returns the next iterator element without keeping the lock guard alive.
-                    /// When put on a single line (e.g. in a `while` loop), the lock guard stays alive all the time,
-                    /// preventing parallelism.
-                    fn next<T>(mutex: &Mutex<impl Iterator<Item = T>>) -> Option<T> {
-                        let mut lock = mutex.lock().unwrap();
-                        let next = lock.next();
-                        drop(lock);
-                        next
-                    }
-
                     let mut push_options: Vec<&dyn sonic_client::ingest::PushOption> = Vec::with_capacity(3);
                     push_options.push(&Lang("eng"));
                     if push_use_new {
@@ -277,7 +276,12 @@ pub fn ingest_parallel_inner<T: Ingestable>(
                     }
 
                     let start = Instant::now();
-                    while let Some((object_index, object)) = next(&articles) {
+                    while let Some((object_index, object)) = {
+                        // let t = Instant::now();
+                        let next = articles.next();
+                        // take = t.elapsed();
+                        next
+                    } {
                         let len = object.data().len();
 
                         // if (30..50).contains(&object_index) {
@@ -343,6 +347,9 @@ pub fn ingest_parallel_inner<T: Ingestable>(
     print_stats.store(false, atomic::Ordering::Relaxed);
     // Wait for last stats log to print.
     stats_handle.join().unwrap();
+
+    drop(articles);
+    loader.join().unwrap();
 
     let ingested_count = Arc::into_inner(ingested_count).unwrap().into_inner();
     let ingested_bytes = Arc::into_inner(ingested_bytes).unwrap().into_inner();
