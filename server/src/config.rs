@@ -324,6 +324,7 @@ impl sonic::executor::DynamicConfig for DynamicConfig {
             options.increase_parallelism(i32::from(*cores));
             options.set_max_background_jobs(i32::from(*cores) + config.max_flushes.unwrap_or(1));
             options.set_max_subcompactions(u32::from(*cores));
+            options.set_compression_options_parallel_threads(i32::from(*cores));
 
             let compression_type = sonic::store::rocksdb::apply_compress_fallback(
                 &config.compression_type,
@@ -426,6 +427,7 @@ impl sonic::executor::DynamicConfig for DynamicConfig {
             options.increase_parallelism(i32::from(*cores));
             options.set_max_background_jobs(i32::from(*cores) + config.max_flushes.unwrap_or(1));
             options.set_max_subcompactions(u32::from(*cores));
+            options.set_compression_options_parallel_threads(i32::from(*cores));
 
             // options.enable_statistics();
         }
