@@ -16,7 +16,7 @@ use crate::store::rocksdb::WriteOptions;
 use crate::store::{Bucket, GenericOid, StoreItemPart, StoreTermHash};
 use crate::{Attachable as _, Context as _, fields};
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Copy)]
 pub struct PushOptions {
     pub assume_new: bool,
     pub is_incomplete: bool,
@@ -37,7 +37,7 @@ impl super::Executor {
         object_oid: GenericOid,
         fragment_oid: Option<GenericOid>,
         text: impl Into<String>,
-        preprocessor: Preprocessor,
+        preprocessor: &Preprocessor,
         lang: Option<Lang>,
         options: PushOptions,
     ) -> Result<(), crate::Error> {

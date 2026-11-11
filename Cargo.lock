@@ -2387,6 +2387,8 @@ dependencies = [
  "parquet",
  "serde",
  "serde_json",
+ "sonic-core",
+ "sonic-server",
  "sonic_client",
  "tracing",
  "tracing-subscriber",

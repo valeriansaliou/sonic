@@ -24,10 +24,8 @@
 )]
 
 mod channel;
-mod config;
 mod logger;
 mod tasker;
-mod util;
 
 use std::str::FromStr;
 use std::sync::Arc;
@@ -42,6 +40,7 @@ use sonic::executor::DynamicConfigStore;
 use sonic::store::fst::FstStorePool;
 use sonic::store::kv::KvStorePool;
 use sonic::store::object::ObjectStorePool;
+use sonic_server::{config, util};
 use tasker::runtime::TaskerBuilder;
 use tasker::shutdown::ShutdownSignal;
 use tracing::level_filters::LevelFilter;
@@ -63,18 +62,6 @@ pub static LINE_FEED: &str = "\r\n";
 pub static THREAD_NAME_CHANNEL_MASTER: &str = "sonic-channel-master";
 pub static THREAD_NAME_CHANNEL_CLIENT: &str = "sonic-channel-client";
 pub static THREAD_NAME_TASKER: &str = "sonic-tasker";
-
-const DEFAULT_CONFIG_FILE_PATHS: &[&str] = &[
-    // COMPAT: This has to have a high precedence, for backward compatibility
-    //   with previous default value.
-    "./config.cfg",
-    // COMPAT: This has to have a high precedence, for backward compatibility
-    //   with previous package versions.
-    "/etc/sonic.cfg",
-    "/etc/sonic/config.toml",
-    "/etc/sonic/sonic.cfg.toml",
-    "/etc/sonic/sonic.cfg",
-];
 
 fn make_app_args() -> AppArgs {
     let matches = Command::new(clap::crate_name!())

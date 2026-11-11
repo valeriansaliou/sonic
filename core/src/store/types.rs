@@ -258,15 +258,17 @@ impl<'a> StoreItemPart<'a> {
     }
 }
 
-#[cfg(test)]
-impl From<&'static str> for StoreItemPart<'static> {
-    fn from(value: &'static str) -> Self {
+impl StoreItemPart<'static> {
+    #[inline]
+    pub const fn from_static(value: &'static str) -> Self {
         Self(value)
     }
 }
 
-pub fn bucket(str: &'static str) -> StoreItemPart<'static> {
-    StoreItemPart::from_str(str).unwrap()
+impl From<&'static str> for StoreItemPart<'static> {
+    fn from(value: &'static str) -> Self {
+        Self(value)
+    }
 }
 
 pub enum StoreItemBuilder {}

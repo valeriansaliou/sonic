@@ -53,9 +53,7 @@ pub struct RunContext {
 
 impl RunContext {
     pub fn new(cleanup_on_drop: bool) -> Self {
-        static RUN_COUNTER: AtomicU16 = AtomicU16::new(0);
-
-        let run_id = RUN_COUNTER.fetch_add(1, atomic::Ordering::SeqCst);
+        let run_id = new_run_id();
 
         Self {
             id: run_id,
@@ -81,6 +79,12 @@ pub fn new_empty_data_path(base: impl AsRef<Path>, test_id: u16) -> PathBuf {
     std::fs::create_dir_all(&path).unwrap();
 
     path
+}
+
+pub fn new_run_id() -> u16 {
+    static RUN_COUNTER: AtomicU16 = AtomicU16::new(0);
+
+    RUN_COUNTER.fetch_add(1, atomic::Ordering::SeqCst)
 }
 
 impl RunContext {

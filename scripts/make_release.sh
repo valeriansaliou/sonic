@@ -281,6 +281,9 @@ update_all_versions() {
   if [ "${RELEASING:?}" == 'sonic-core' ]; then
     log_info "Changing core version number in '${SERVER_CARGO_TOML_FILE#"${REPOSITORY_ROOT:?}/"}'…"
     replace_version '^(sonic-core = \{ version = \"=)[^\"]+(\")' "${SERVER_CARGO_TOML_FILE:?}"
+
+    log_info "Changing core version number in '${BENCHMARKS_CARGO_TOML_FILE#"${REPOSITORY_ROOT:?}/"}'…"
+    replace_version '^(sonic-core = \{ version = \"=)[^\"]+(\")' "${BENCHMARKS_CARGO_TOML_FILE:?}"
   elif [ "${RELEASING:?}" == 'sonic_client' ]; then
     log_info "Changing client version number in '${SERVER_CARGO_TOML_FILE#"${REPOSITORY_ROOT:?}/"}'…"
     replace_version '^(sonic_client = \{ version = \"=)[^\"]+(\")' "${SERVER_CARGO_TOML_FILE:?}"
@@ -293,6 +296,9 @@ update_all_versions() {
 
     log_info "Changing version number in '$(basename "${DEBIAN_RULES_FILE:?}")'…"
     replace_version '^(VERSION = ).+$' "${DEBIAN_RULES_FILE:?}"
+
+    log_info "Changing version number in '${BENCHMARKS_CARGO_TOML_FILE#"${REPOSITORY_ROOT:?}/"}'…"
+    replace_version '^(sonic-server = \{ version = \"=)[^\"]+(\")' "${BENCHMARKS_CARGO_TOML_FILE:?}"
 
     log_info "Copying packaged config for compatibility tests…"
     cp "${REPOSITORY_ROOT:?}"/config.cfg "${SERVER_DIR:?}"/tests/packaged-configs/"$(to_tag "${NEW_VERSION:?}")"

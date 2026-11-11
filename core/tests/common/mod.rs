@@ -99,7 +99,7 @@ macro_rules! exec {
             .push(
                 c, b, o, f,
                 $text,
-                preprocessor,
+                &preprocessor,
                 exec!(internal_ lang $($lang)?),
                 options,
             )

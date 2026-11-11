@@ -6,8 +6,8 @@
 
 //! Utility functions.
 
-pub(crate) mod itertools;
-pub(crate) mod serde;
+pub mod itertools;
+pub mod serde;
 
 #[cfg(any(feature = "experimental-api", test))]
 pub(super) fn split_leading_digits(s: &str) -> (&str, &str) {

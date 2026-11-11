@@ -5,13 +5,13 @@
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
 #[cfg(feature = "experimental-api")]
-pub(crate) mod byte_amount {
+pub mod byte_amount {
     use std::str::FromStr;
 
     use serde::Deserialize;
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub(crate) struct ByteAmount<const MAX_SCALE: u8, N>(N);
+    pub struct ByteAmount<const MAX_SCALE: u8, N>(N);
 
     #[derive(Debug, thiserror::Error)]
     pub enum ParseMeasurementError<N: std::fmt::Display, UnitError> {
@@ -25,7 +25,7 @@ pub(crate) mod byte_amount {
         TooLarge(N),
     }
 
-    pub(crate) trait PrimitiveNumber:
+    pub trait PrimitiveNumber:
         Sized
         + std::fmt::Debug
         + std::fmt::Display
