@@ -578,7 +578,10 @@ pub fn run_bench<const N: usize>(
                 update_command(command)
                     .env(
                         "SONIC_SERVER__LOG_LEVEL",
-                        SERVER_LOG_LEVEL.unwrap_or(tracing::Level::WARN).to_string(),
+                        format!(
+                            "{},rocksdb::statistics=info",
+                            SERVER_LOG_LEVEL.unwrap_or(tracing::Level::WARN)
+                        ),
                     )
                     // Disable background tasks (we’ll run them manually).
                     .env("SONIC_STORE__FST__GRAPH__CONSOLIDATE_AFTER", "3600")
