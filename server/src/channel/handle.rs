@@ -155,57 +155,44 @@ impl ChannelHandle {
         #[error("Buffer overflow: Separator {BUFFER_LINE_SEPARATOR:?} not found after {0} bytes")]
         struct BufferOverflow(usize);
 
-        let mut buf: Vec<u8> = Vec::with_capacity(BUFFER_SIZE);
+        // Fixed size, never grows. Use `vec![0u8; BUFFER_SIZE].into_boxed_slice()`
+        // instead if BUFFER_SIZE is too large for the stack.
+        let mut buf = [0u8; BUFFER_SIZE];
+        let mut len = 0; // number of valid bytes in `buf`
 
-        // TODO(perf): Differenciate chunk size (this buffer) from max line
-        //   buffer (ring buffer above) and bench if performance is better with
-        //   a small chunk buffer but a large ring buffer. IMO(@RemiBardon) it
-        //   could be.
-        let mut read = [0u8; BUFFER_SIZE];
-
-        // Wait for incoming messages
-        'handler: loop {
-            let n = stream.read(&mut read)?;
-
-            // Should close?
+        loop {
+            // Never read more than the free space. `buf[len..]` is non-empty here,
+            // because we error out below whenever the buffer is full, so a
+            // 0-byte read really means EOF.
+            let n = stream.read(&mut buf[len..])?;
             if n == 0 {
-                break 'handler Ok(());
+                return Ok(());
             }
 
-            let read = &read[..n];
-
-            // Anything already in `buf` is an incomplete line with no separator,
-            // so only the newly read bytes need scanning.
-            let mut cursor = buf.len();
-            buf.extend_from_slice(read);
+            let mut cursor = len; // the old tail has no separator, skip it
+            len += n;
 
             let mut line_start = 0;
-            while let Some(sep_pos) = buf[cursor..].iter().position(|&b| b == SEP) {
-                let line_end = cursor + sep_pos;
+            while let Some(p) = buf[cursor..len].iter().position(|&b| b == SEP) {
+                let line_end = cursor + p;
 
-                let line = &buf[line_start..line_end];
-
-                // The line plus its separator must fit in MAX_LINE_SIZE.
-                // `line_start == 0` covers lines that began in a previous read.
-                if line.len() > MAX_LINE_SIZE {
-                    break 'handler Err(BufferOverflow(line.len())).as_warn();
-                }
-
-                if self.on_message(&mode, &stream, line) == ChannelMessageResult::Close {
-                    // Should close?
-                    break 'handler Ok(());
+                if self.on_message(&mode, &stream, &buf[line_start..line_end])
+                    == ChannelMessageResult::Close
+                {
+                    return Ok(());
                 }
 
                 line_start = line_end + 1;
                 cursor = line_start;
             }
 
-            // Drop processed lines, keep the incomplete tail.
-            buf.drain(..line_start);
+            // Move the incomplete tail to the front.
+            buf.copy_within(line_start..len, 0);
+            len -= line_start;
 
-            // Too much pending data without a separator: client ignores back-pressure.
-            if buf.len() > MAX_LINE_SIZE {
-                break 'handler Err(BufferOverflow(buf.len())).as_warn();
+            // Buffer full and still no separator: the line can't fit with its separator.
+            if len == BUFFER_SIZE {
+                return Err(BufferOverflow(len)).as_warn();
             }
         }
     }
