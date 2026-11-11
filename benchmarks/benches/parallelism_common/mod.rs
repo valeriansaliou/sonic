@@ -390,6 +390,10 @@ pub fn ingest_parallel_inner<T: Ingestable>(
             let multiplexer = Arc::clone(&ctx.multiplexer);
 
             move || {
+                if push_no_index {
+                    return Duration::ZERO;
+                }
+
                 tracing::info!("Consolidating FST…");
 
                 let start = Instant::now();

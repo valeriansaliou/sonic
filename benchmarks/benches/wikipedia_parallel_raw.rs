@@ -373,6 +373,10 @@ pub fn ingest_parallel_raw<T: Ingestable>(
             let fst_pool = global_executor.fst_pool.clone();
 
             move || {
+                if push_no_index {
+                    return Duration::ZERO;
+                }
+
                 tracing::info!("Consolidating FST…");
 
                 let start = Instant::now();
