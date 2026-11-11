@@ -73,7 +73,7 @@ where
                 let t = std::time::Instant::now();
                 let res = tx.send(item);
                 let waited = t.elapsed();
-                if waited > std::time::Duration::from_millis(2) {
+                if waited > std::time::Duration::from_millis(10) {
                     eprintln!("send blocked {waited:?}, queued={}", tx.len());
                 }
                 if res.is_err() {
