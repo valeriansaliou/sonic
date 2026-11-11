@@ -20,9 +20,9 @@ pub fn unescape(text: &str) -> String {
                 rest = &rest[1..];
             }
 
-            // Unescape `\"`.
-            Some(b'"') => {
-                out.push('"');
+            // Unescape `\"` and `\\`.
+            Some(c @ b'"') | Some(c @ b'\\') => {
+                out.push(*c as char);
                 rest = &rest[1..];
             }
 
