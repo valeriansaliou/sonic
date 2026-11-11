@@ -43,7 +43,7 @@ use sonic::store::object::ObjectStorePool;
 use sonic_server::{config, util};
 use tasker::runtime::TaskerBuilder;
 use tasker::shutdown::ShutdownSignal;
-use tracing::level_filters::LevelFilter;
+use tracing_subscriber::EnvFilter;
 
 use crate::config::{Config, read_config};
 use crate::logger::LoggerConfig;
@@ -85,8 +85,8 @@ fn make_app_args() -> AppArgs {
 fn main() {
     LoggerConfig::init(
         std::env::var("SONIC_SERVER__LOG_LEVEL")
-            .map(|level| LevelFilter::from_str(&level).expect("invalid log level"))
-            .unwrap_or(LevelFilter::DEBUG),
+            .map(|level| EnvFilter::from_str(&level).expect("invalid log level"))
+            .unwrap_or(EnvFilter::new("warn")),
     );
 
     let app_args = make_app_args();
@@ -94,7 +94,7 @@ fn main() {
     let app_conf = read_config(app_args.config.as_deref());
 
     LoggerConfig::update(
-        LevelFilter::from_str(&app_conf.server.log_level).expect("invalid log level"),
+        EnvFilter::from_str(&app_conf.server.log_level).expect("invalid log level"),
     );
 
     let shutdown_signal = ShutdownSignal::new();

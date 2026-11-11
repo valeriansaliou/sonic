@@ -6,18 +6,18 @@
 
 use std::sync::OnceLock;
 
-use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::filter::EnvFilter;
 use tracing_subscriber::fmt::format::FmtSpan;
 use tracing_subscriber::{Registry, prelude::*, reload};
 
-static LOG_LEVEL_RELOAD_HANDLE: OnceLock<reload::Handle<LevelFilter, Registry>> = OnceLock::new();
+static LOG_LEVEL_RELOAD_HANDLE: OnceLock<reload::Handle<EnvFilter, Registry>> = OnceLock::new();
 
 pub struct LoggerConfig;
 
 impl LoggerConfig {
     /// Initialize the global tracing subscriber (usually with a more verbose
     /// level until the config is loaded).
-    pub fn init(level: LevelFilter) {
+    pub fn init(level: EnvFilter) {
         let (filter, handle) = reload::Layer::new(level);
 
         // NOTE: We need a custom formatter because the default one adds ANSI
@@ -49,7 +49,7 @@ impl LoggerConfig {
 
     /// Update the global tracing subscriber level (e.g. after loading the
     /// configuration).
-    pub fn update(level: LevelFilter) {
+    pub fn update(level: EnvFilter) {
         let handle = LOG_LEVEL_RELOAD_HANDLE
             .get()
             .expect("Logging must be initialized before.");

@@ -112,7 +112,10 @@ impl RunContext {
         //   incorrect value but it’s not a big deal.
         let sonic = update_command(Command::new(SONIC_BIN_PATH.as_path()).env(
             "SONIC_SERVER__LOG_LEVEL",
-            SERVER_LOG_LEVEL.unwrap_or(tracing::Level::WARN).to_string(),
+            format!(
+                "{},rocksdb::statistics=info",
+                SERVER_LOG_LEVEL.unwrap_or(tracing::Level::WARN)
+            ),
         ))
         .env("SONIC_CHANNEL__INET", self.addr.to_string())
         .env("SONIC_STORE__KV__PATH", data_path.join("kv"))
