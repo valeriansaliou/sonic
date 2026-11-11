@@ -30,6 +30,7 @@ use sonic_benchmarks::util::logging::{CompactThousands, HumanBytes};
 use sonic_server::config::*;
 
 use crate::common::new_raw_run_context;
+use crate::parallelism_common::prefetch::spawn_prefetcher;
 use crate::parallelism_common::*;
 
 static SHARD_PATHS: LazyLock<Vec<PathBuf>> = LazyLock::new(|| {
@@ -219,7 +220,15 @@ pub fn ingest_parallel_raw<T: Ingestable>(
 
     tracing::info!("Ingesting…");
 
-    let articles = Arc::new(Mutex::new(articles_iter.enumerate()));
+    let (articles, loader) = spawn_prefetcher(100000, || {
+        let mut src = articles_iter.enumerate();
+        move || src.next()
+    });
+
+    // Optional warm-up so the benchmark never starts on an empty buffer.
+    while articles.buffered() < 100000 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 
     let ingested_count: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
     let ingested_bytes: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
@@ -229,7 +238,7 @@ pub fn ingest_parallel_raw<T: Ingestable>(
     let mut ingest_duration = (0..nchannels)
         .map(|i| {
             std::thread::Builder::new().name(format!("thread-{i}")).spawn({
-                let articles = Arc::clone(&articles);
+                let mut articles = articles.clone();
                 let mut executor = Executor::new(Arc::clone(&sonic_conf), kv_pool.clone(), fst_pool.clone(), object_store_pool.clone(), Arc::clone(&dynamic_conf_store));
                 let preprocessor = Preprocessor::new(sonic_conf.tokenization, sonic_conf.normalization, sonic_conf.stopwords.clone(), true, true);
                 let ingested_count = Arc::clone(&ingested_count);
@@ -237,22 +246,22 @@ pub fn ingest_parallel_raw<T: Ingestable>(
                 let used_buckets = Arc::clone(&used_buckets);
 
                 move || {
-                    /// Helper function which returns the next iterator element without keeping the lock guard alive.
-                    /// When put on a single line (e.g. in a `while` loop), the lock guard stays alive all the time,
-                    /// preventing parallelism.
-                    fn next<T>(mutex: &Mutex<impl Iterator<Item = T>>) -> Option<T> {
-                        let mut lock = mutex.lock().unwrap();
-                        let next = lock.next();
-                        drop(lock);
-                        next
-                    }
-
                     let lang = Some(sonic::whatlang::Lang::Eng);
                     let push_options=  PushOptions { assume_new: push_use_new, no_index: push_no_index, ..Default::default() };
 
+                    // let slow = Duration::from_millis(5);
+                    // let mut take;
+
                     let start = Instant::now();
-                    while let Some((object_index, object)) = next(&articles) {
+                    while let Some((object_index, object)) = {
+                        // let t = Instant::now();
+                        let next = articles.next();
+                        // take = t.elapsed();
+                        next
+                    } {
                         let len = object.data().len();
+
+                        // let t = Instant::now();
 
                         let bucket_raw = bucket(object_index, articles_count, bucket_count);
 
@@ -296,6 +305,15 @@ pub fn ingest_parallel_raw<T: Ingestable>(
                                 }
                             ),
                         };
+//                         let work = t.elapsed();
+//
+//                             let t = Instant::now();
+//                             drop(object);
+//                             let free = t.elapsed();
+
+                            // if take > slow || work > slow || free > slow {
+                            //     eprintln!("take={take:?} work={work:?} free={free:?}");
+                            // }
                     }
 
                     start.elapsed()
@@ -307,6 +325,9 @@ pub fn ingest_parallel_raw<T: Ingestable>(
         .into_iter()
         .map(|h| h.join().expect("thread panicked"))
         .fold(Duration::ZERO, |a, b| a + b);
+
+    drop(articles);
+    loader.join().unwrap();
 
     let ingested_count = Arc::into_inner(ingested_count).unwrap().into_inner();
     let ingested_bytes = Arc::into_inner(ingested_bytes).unwrap().into_inner();

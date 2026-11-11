@@ -220,7 +220,7 @@ impl Drop for RunContext {
     }
 }
 
-pub trait Ingestable {
+pub trait Ingestable: Send + 'static {
     fn id(&self) -> &str;
 
     fn title(&self) -> &str {

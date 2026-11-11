@@ -6,6 +6,8 @@
 
 #![allow(dead_code)]
 
+pub mod prefetch;
+
 use std::borrow::Cow;
 use std::cell::LazyCell;
 use std::collections::HashMap;

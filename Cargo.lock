@@ -2382,6 +2382,7 @@ dependencies = [
  "bus",
  "config",
  "criterion",
+ "crossbeam-channel",
  "hf-hub",
  "indexmap",
  "parquet",
