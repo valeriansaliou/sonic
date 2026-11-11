@@ -105,6 +105,7 @@ pub struct IngestStats {
     pub ingested_bytes: u64,
 }
 
+#[allow(clippy::too_many_arguments, reason = "It’s benchmark code")]
 pub fn ingest_parallel_inner<T: Ingestable>(
     ctx: &RunContext,
     config: &ParallelBenchmarkConfig,
@@ -156,8 +157,7 @@ pub fn ingest_parallel_inner<T: Ingestable>(
 
             let dyn_config = serde_json::json!({ "total_bytes": total_bytes });
 
-            (config.as_object_mut().unwrap())
-                .extend(dyn_config.as_object().unwrap().clone().into_iter());
+            (config.as_object_mut().unwrap()).extend(dyn_config.as_object().unwrap().clone());
 
             args.push(format!(
                 "preset.bulk_load({})",
@@ -211,7 +211,7 @@ pub fn ingest_parallel_inner<T: Ingestable>(
                     let flag_polling_latency = Duration::from_millis(100);
                     let loop_count = interval.as_millis() / flag_polling_latency.as_millis();
                     for _ in 0..loop_count {
-                        next = next + flag_polling_latency;
+                        next += flag_polling_latency;
 
                         std::thread::sleep(next.duration_since(Instant::now()));
 
@@ -272,7 +272,7 @@ pub fn ingest_parallel_inner<T: Ingestable>(
 
                     let start = Instant::now();
                     while let Some((object_index, object)) = next(&articles) {
-                        let len = object.data().as_bytes().len();
+                        let len = object.data().len();
 
                         // if (30..50).contains(&object_index) {
                         //     tracing::warn!(ingested_count = ingested_count.load(atomic::Ordering::Relaxed), "{} {:?}: {:?}", object.id(), object.title(), object.data());
@@ -505,6 +505,7 @@ pub fn ingest_parallel_inner<T: Ingestable>(
     }
 }
 
+#[allow(clippy::too_many_arguments, reason = "It’s benchmark code")]
 pub fn ingest_parallel<T: Ingestable>(
     ctx: &mut RunContext,
     bench_name: &str,
@@ -530,7 +531,7 @@ pub fn ingest_parallel<T: Ingestable>(
     ctx.wait_until_ready();
 
     ingest_parallel_inner(
-        &ctx,
+        ctx,
         config,
         collection,
         nchannels,
@@ -895,10 +896,10 @@ impl BenchFnCtx {
     }
 }
 
-pub fn run_iter<'timings>(
+pub fn run_iter(
     tick: u64,
     ctx: &mut BenchFnCtx,
-    timings: &'timings mut HashMap<String, Duration>,
+    timings: &mut HashMap<String, Duration>,
 ) -> Result<Duration, &'static str> {
     // eprint!("\n");
     tracing::debug!("{tick:02}: Tick");
@@ -1035,7 +1036,7 @@ pub struct PushActor {
 impl Actor for PushActor {
     fn run(&mut self, multiplexer: &SonicMultiplexer) {
         let ingest =
-            SonicChannelIngestBlocking::connect(self.addr, SONIC_BENCH_PASSWORD, &multiplexer)
+            SonicChannelIngestBlocking::connect(self.addr, SONIC_BENCH_PASSWORD, multiplexer)
                 .unwrap();
 
         run_loop(
@@ -1099,7 +1100,7 @@ pub struct QueryActor {
 impl Actor for QueryActor {
     fn run(&mut self, multiplexer: &SonicMultiplexer) {
         let search =
-            SonicChannelSearchBlocking::connect(self.addr, SONIC_BENCH_PASSWORD, &multiplexer)
+            SonicChannelSearchBlocking::connect(self.addr, SONIC_BENCH_PASSWORD, multiplexer)
                 .unwrap();
 
         run_loop(
@@ -1149,7 +1150,7 @@ pub struct FlushActor {
 impl Actor for FlushActor {
     fn run(&mut self, multiplexer: &SonicMultiplexer) {
         let control =
-            SonicChannelControlBlocking::connect(self.addr, SONIC_BENCH_PASSWORD, &multiplexer)
+            SonicChannelControlBlocking::connect(self.addr, SONIC_BENCH_PASSWORD, multiplexer)
                 .unwrap();
 
         run_loop(
@@ -1191,7 +1192,7 @@ pub struct ConsolidateActor {
 impl Actor for ConsolidateActor {
     fn run(&mut self, multiplexer: &SonicMultiplexer) {
         let control =
-            SonicChannelControlBlocking::connect(self.addr, SONIC_BENCH_PASSWORD, &multiplexer)
+            SonicChannelControlBlocking::connect(self.addr, SONIC_BENCH_PASSWORD, multiplexer)
                 .unwrap();
 
         run_loop(
