@@ -6,3 +6,5 @@
 
 pub mod config;
 pub mod util;
+
+pub use crate::config::Config;
