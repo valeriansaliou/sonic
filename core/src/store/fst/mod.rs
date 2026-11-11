@@ -725,13 +725,13 @@ pub(crate) fn prefix_score(lev_distance: usize, word_len: usize) -> f32 {
 #[test]
 fn test_prefix_score() {
     // Auto-complete 2 times longer.
-    for n in [2, 4, 8] {
-        assert_eq!(prefix_score(n, n as usize), 0.95238096);
+    for n in [2usize, 4, 8] {
+        assert_eq!(prefix_score(n, n), 0.95238096);
     }
 
     // Auto-complete 4 times longer.
-    for n in [2, 4, 8] {
-        assert_eq!(prefix_score(3 * n, n as usize), 0.8695652);
+    for n in [2usize, 4, 8] {
+        assert_eq!(prefix_score(3 * n, n), 0.8695652);
     }
 
     // Auto-complete 1 character.
@@ -747,9 +747,9 @@ fn test_prefix_score() {
     assert_eq!(prefix_score(2, 6), 0.9836065);
 
     // More auto-complete means lower score.
-    for n in [1, 2, 4, 8] {
-        for word_len in [2, 4, 8, 10] {
-            assert!(prefix_score(n + 1, word_len as usize) < prefix_score(n, word_len as usize));
+    for n in [1usize, 2, 4, 8] {
+        for word_len in [2usize, 4, 8, 10] {
+            assert!(prefix_score(n + 1, word_len) < prefix_score(n, word_len));
         }
     }
 }
@@ -817,6 +817,38 @@ impl<'a, A: fst::Automaton> Iterator for FstStreamIterator<'a, A> {
     }
 }
 
+// MARK: - Boilerplate
+
+impl fmt::Debug for FstStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use crate::util::fmt::{AsPrettyMutex, AsPrettyRwLock};
+
+        // NOTE: Deconstructing to future-proof this function.
+        let Self {
+            graph,
+            target,
+            pending,
+            last_used,
+            last_consolidated,
+            should_consolidate,
+            action_config,
+            // NOTE: We don’t care about the configuration,
+            //   we can see it elsewhere if needed.
+            config: _,
+        } = self;
+
+        f.debug_struct("FstStore")
+            .field("graph", graph)
+            .field("target", target)
+            .field("pending", &AsPrettyMutex(pending))
+            .field("last_used", &AsPrettyRwLock(last_used))
+            .field("last_consolidated", &AsPrettyRwLock(last_consolidated))
+            .field("should_consolidate", should_consolidate)
+            .field("action_config", action_config)
+            .finish_non_exhaustive()
+    }
+}
+
 // MARK: - Tests
 
 #[cfg(test)]
@@ -854,37 +886,5 @@ mod tests {
                 .get::<FstStoreConfig>("store.fst")
                 .unwrap(),
         )
-    }
-}
-
-// MARK: - Boilerplate
-
-impl fmt::Debug for FstStore {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        use crate::util::fmt::{AsPrettyMutex, AsPrettyRwLock};
-
-        // NOTE: Deconstructing to future-proof this function.
-        let Self {
-            graph,
-            target,
-            pending,
-            last_used,
-            last_consolidated,
-            should_consolidate,
-            action_config,
-            // NOTE: We don’t care about the configuration,
-            //   we can see it elsewhere if needed.
-            config: _,
-        } = self;
-
-        f.debug_struct("FstStore")
-            .field("graph", graph)
-            .field("target", target)
-            .field("pending", &AsPrettyMutex(pending))
-            .field("last_used", &AsPrettyRwLock(last_used))
-            .field("last_consolidated", &AsPrettyRwLock(last_consolidated))
-            .field("should_consolidate", should_consolidate)
-            .field("action_config", action_config)
-            .finish_non_exhaustive()
     }
 }

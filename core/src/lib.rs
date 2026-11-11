@@ -24,6 +24,9 @@
     clippy::needless_borrow, // Style preference.
     clippy::needless_borrows_for_generic_args, // Style preference.
 )]
+#![cfg_attr(test, allow(
+    clippy::identity_op, // For tests readability.
+))]
 
 pub mod config;
 mod error;

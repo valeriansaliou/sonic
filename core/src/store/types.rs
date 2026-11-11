@@ -197,8 +197,8 @@ mod tests_store_term_hash {
     fn it_hashes_term() {
         assert_eq!(StoreTermHash::from("hash:1").0, 3637660813);
         assert_eq!(StoreTermHash::from("hash:2").0, 3577985381);
-        assert_eq!(StoreTermHash::from("hash:3").0, 0724158430);
-        assert_eq!(StoreTermHash::from("hash:4").0, 0618576593);
+        assert_eq!(StoreTermHash::from("hash:3").0, 724158430);
+        assert_eq!(StoreTermHash::from("hash:4").0, 618576593);
     }
 }
 

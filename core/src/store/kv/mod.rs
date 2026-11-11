@@ -1136,6 +1136,39 @@ impl<'db> KvRepositoryReadWrite<'db> {
     }
 }
 
+// MARK: - Boilerplate
+
+impl fmt::Debug for KvStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use crate::util::fmt::{AsPrettyMutex, AsPrettyRwLock};
+
+        // NOTE: Deconstructing to future-proof this function.
+        let Self {
+            database,
+            last_used,
+            last_flushed,
+            lock,
+            write_options_builder,
+            iid_incr_per_bucket,
+            iid_incr_per_object,
+            oid_sync,
+            pool_stats,
+        } = self;
+
+        f.debug_struct("KvStore")
+            .field("database", database)
+            .field("last_used", &AsPrettyRwLock(last_used))
+            .field("last_flushed", &AsPrettyRwLock(last_flushed))
+            .field("lock", &AsPrettyRwLock(lock))
+            .field("write_options_builder", write_options_builder)
+            .field("iid_incr_per_bucket", &AsPrettyRwLock(iid_incr_per_bucket))
+            .field("iid_incr_per_object", &AsPrettyRwLock(iid_incr_per_object))
+            .field("oid_sync", &AsPrettyMutex(oid_sync))
+            .field("pool_stats", &pool_stats)
+            .finish()
+    }
+}
+
 // MARK: - Tests
 
 #[cfg(test)]
@@ -1233,38 +1266,5 @@ mod tests {
                 .get::<crate::config::KvStoreConfig>("store.kv")
                 .unwrap(),
         )
-    }
-}
-
-// MARK: - Boilerplate
-
-impl fmt::Debug for KvStore {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        use crate::util::fmt::{AsPrettyMutex, AsPrettyRwLock};
-
-        // NOTE: Deconstructing to future-proof this function.
-        let Self {
-            database,
-            last_used,
-            last_flushed,
-            lock,
-            write_options_builder,
-            iid_incr_per_bucket,
-            iid_incr_per_object,
-            oid_sync,
-            pool_stats,
-        } = self;
-
-        f.debug_struct("KvStore")
-            .field("database", database)
-            .field("last_used", &AsPrettyRwLock(last_used))
-            .field("last_flushed", &AsPrettyRwLock(last_flushed))
-            .field("lock", &AsPrettyRwLock(lock))
-            .field("write_options_builder", write_options_builder)
-            .field("iid_incr_per_bucket", &AsPrettyRwLock(iid_incr_per_bucket))
-            .field("iid_incr_per_object", &AsPrettyRwLock(iid_incr_per_object))
-            .field("oid_sync", &AsPrettyMutex(oid_sync))
-            .field("pool_stats", &pool_stats)
-            .finish()
     }
 }

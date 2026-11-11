@@ -493,31 +493,6 @@ impl crate::config::FstStoreConfig {
     }
 }
 
-// MARK: - Tests
-
-#[cfg(test)]
-mod tests {
-    use crate::store::fst::tests::test_fst_pool;
-
-    #[test]
-    fn it_acquires_graph() {
-        let fst_pool = test_fst_pool();
-
-        assert!(
-            fst_pool
-                .acquire("c:test:1".into(), "b:test:1".into())
-                .is_ok()
-        );
-    }
-
-    #[test]
-    fn it_janitors_graph() {
-        let fst_pool = test_fst_pool();
-
-        fst_pool.janitor(|_| true);
-    }
-}
-
 // MARK: - Boilerplate
 
 impl std::ops::Deref for FstStorePool {
@@ -557,5 +532,30 @@ impl fmt::Debug for FstStorePool {
 impl fmt::Debug for FstStoreId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(&self, f)
+    }
+}
+
+// MARK: - Tests
+
+#[cfg(test)]
+mod tests {
+    use crate::store::fst::tests::test_fst_pool;
+
+    #[test]
+    fn it_acquires_graph() {
+        let fst_pool = test_fst_pool();
+
+        assert!(
+            fst_pool
+                .acquire("c:test:1".into(), "b:test:1".into())
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn it_janitors_graph() {
+        let fst_pool = test_fst_pool();
+
+        fst_pool.janitor(|_| true);
     }
 }

@@ -65,7 +65,7 @@ mod tests {
         assert_eq!(
             preprocessor
                 .preprocess("Please contact support@example.org", None)
-                .tokens().skip(2).next()
+                .tokens().nth(2)
                 .map(|token| (token.as_normalized().to_owned(), token.kind, token.start, token.end, token.index_in_tokenized_text))
                 .unwrap(),
             ("support@example.org".to_owned(), TokenKind::Special(SpecialTokenKind::EmailAddress), 15, 34, 2)

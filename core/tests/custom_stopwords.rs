@@ -34,6 +34,7 @@ fn test_config_stopwords_deny() {
 
 /// See <https://github.com/valeriansaliou/sonic/issues/383>.
 #[test]
+#[allow(clippy::approx_constant)]
 fn test_minimum_term_idf() {
     init_logging();
 
