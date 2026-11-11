@@ -156,7 +156,6 @@ pub fn ingest_parallel_raw<T: Ingestable>(
     bucket_count: usize,
 ) -> IngestStats {
     const COLLECTION: &str = "wikipedia";
-    const BUCKET: &str = "default";
 
     let show_progress = *SHOW_PROGRESS;
     let show_progress_summary = *SHOW_PROGRESS_SUMMARY;
