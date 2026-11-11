@@ -347,7 +347,7 @@ pub fn ingest_parallel_inner<T: Ingestable>(
     let ingested_count = Arc::into_inner(ingested_count).unwrap().into_inner();
     let ingested_bytes = Arc::into_inner(ingested_bytes).unwrap().into_inner();
 
-    ingest_duration = ingest_duration / (nchannels as u32);
+    ingest_duration /= nchannels as u32;
 
     elapsed_total += ingest_duration;
 

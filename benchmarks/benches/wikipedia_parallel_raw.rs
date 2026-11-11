@@ -358,8 +358,8 @@ pub fn ingest_parallel_raw<T: Ingestable>(
                     black_box(object_store_pool.compact(Some(&[COLLECTION.into()])))
                 });
 
-                compact_kv.join().unwrap();
-                compact_object.join().unwrap();
+                compact_kv.join().unwrap().unwrap();
+                compact_object.join().unwrap().unwrap();
 
                 let compact_duration = start.elapsed();
 
@@ -377,6 +377,7 @@ pub fn ingest_parallel_raw<T: Ingestable>(
 
                 let start = Instant::now();
 
+                #[allow(clippy::unit_arg)]
                 black_box(fst_pool.consolidate(true, |_store_id| true));
 
                 let consolidate_duration = start.elapsed();

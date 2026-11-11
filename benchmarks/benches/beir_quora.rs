@@ -238,7 +238,7 @@ fn ensure_index(corpus_path: &Path) {
 
             ingest
                 .push_with_options(COLLECTION, BUCKET, &id, &text, &[&*BENCHMARK_LANG])
-                .expect(&format!("Failed ingesting document {id:?}"));
+                .unwrap_or_else(|err| panic!("Failed ingesting document {id:?}: {err:?}"));
 
             total_count += 1;
             total_bytes += text.len() as u64;

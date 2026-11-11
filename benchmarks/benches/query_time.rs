@@ -103,7 +103,7 @@ fn criterion_benchmark(c: &mut Criterion) {
     let data_path = Path::new(BENCH_DATA_PATH);
 
     if !data_path.exists() {
-        std::fs::create_dir_all(&data_path).unwrap();
+        std::fs::create_dir_all(data_path).unwrap();
 
         ctx.start_sonic(data_path, SONIC_BENCH_PASSWORD.to_owned(), |command| {
             command
@@ -120,7 +120,7 @@ fn criterion_benchmark(c: &mut Criterion) {
         }
 
         ingest_parallel_inner(
-            &mut ctx,
+            &ctx,
             &config,
             COLLECTION,
             *NCHANNELS,
@@ -178,7 +178,7 @@ fn criterion_benchmark(c: &mut Criterion) {
                     //     .expect(&format!("Query failed: {query:?}"));
                     let snippets = search
                         .query_snippets(COLLECTION, &bucket, query, QuerySnippetsConfig::default())
-                        .expect(&format!("Query failed: {query:?}"));
+                        .unwrap_or_else(|err| panic!("Query failed: {query:?}: {err:?}"));
 
                     let elasped = start.elapsed();
 

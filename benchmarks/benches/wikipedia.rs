@@ -98,7 +98,7 @@ fn criterion_benchmark(c: &mut Criterion) {
 
                         let start = Instant::now();
                         for article in articles() {
-                            let len = article.text.as_bytes().len();
+                            let len = article.text.len();
 
                             match black_box(channel.push_with_options("wikipedia", "default", article.id, article.text, &[&Lang("eng")])) {
                                 Ok(()) => {
@@ -188,7 +188,7 @@ fn criterion_benchmark(c: &mut Criterion) {
 
                         let start = Instant::now();
                         for article in articles() {
-                            let len = article.text.as_bytes().len();
+                            let len = article.text.len();
 
                             match black_box(channel.push_with_options("wikipedia", "default", article.id, article.text, &[&Lang("eng")])) {
                                 Ok(()) => {
@@ -311,7 +311,7 @@ fn criterion_benchmark(c: &mut Criterion) {
                                 }
                             };
                         }
-                        eprint!("\n");
+                        eprintln!();
                         let elapsed = start.elapsed();
                         elapsed_total += elapsed;
 
