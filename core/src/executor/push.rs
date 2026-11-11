@@ -5,6 +5,8 @@
 // Copyright: 2026, Rémi Bardon <remi@remibardon.name>
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
+use std::borrow::Cow;
+
 use indexmap::IndexMap;
 use rocksdb::WriteBatch;
 use whatlang::Lang;
@@ -36,12 +38,12 @@ impl super::Executor {
         bucket: Bucket,
         object_oid: GenericOid,
         fragment_oid: Option<GenericOid>,
-        text: impl Into<String>,
+        text_ref: impl AsRef<str> + Into<String>,
         preprocessor: &Preprocessor,
         lang: Option<Lang>,
         options: PushOptions,
     ) -> Result<(), crate::Error> {
-        let text = text.into();
+        let text = text_ref.as_ref();
 
         tracing::Span::current().record("input_len", text.len());
 
@@ -53,10 +55,10 @@ impl super::Executor {
                 let original_text: String = match options.capacity {
                     Some(capacity) => {
                         let mut original_text = String::with_capacity(capacity);
-                        original_text.push_str(text.as_str());
+                        original_text.push_str(text);
                         original_text
                     }
-                    None => text,
+                    None => text_ref.into(),
                 };
 
                 *multipart_context = Some(MultipartPushContext {
@@ -73,7 +75,7 @@ impl super::Executor {
             // Normal `PUSH`.
             None => {
                 // Proceed with the rest of the code
-                (text, options.assume_new)
+                (Cow::Borrowed(text), options.assume_new)
             }
 
             // Received multipart chunk: update multipart context.
@@ -81,7 +83,7 @@ impl super::Executor {
                 // `NEW` in any multipart chunk is considered `NEW` on commit.
                 ctx.assume_new |= options.assume_new;
 
-                ctx.original_text.push_str(text.as_str());
+                ctx.original_text.push_str(text);
 
                 if options.is_incomplete {
                     return Ok(());
@@ -98,7 +100,7 @@ impl super::Executor {
                     *multipart_context = None;
 
                     // Proceed with the rest of the code.
-                    (text, assume_new)
+                    (Cow::Owned(text), assume_new)
                 }
             }
 
@@ -136,6 +138,7 @@ impl super::Executor {
                 return Err(error);
             }
         };
+        let text = text.as_ref();
 
         // Store originals.
         {
@@ -150,9 +153,9 @@ impl super::Executor {
 
             // Store original text
             if assume_new {
-                object_repo.put_object_original(object_oid, fragment_oid, &text, &mut batch);
+                object_repo.put_object_original(object_oid, fragment_oid, text, &mut batch);
             } else {
-                object_repo.push_object_original(object_oid, fragment_oid, &text, &mut batch);
+                object_repo.push_object_original(object_oid, fragment_oid, text, &mut batch);
             }
 
             object_repo.write(batch)?;
@@ -162,7 +165,7 @@ impl super::Executor {
             return Ok(());
         }
 
-        let input = preprocessor.preprocess(text.as_str(), lang);
+        let input = preprocessor.preprocess(text, lang);
 
         let mut terms = Vec::with_capacity(input.tokens().len());
 
