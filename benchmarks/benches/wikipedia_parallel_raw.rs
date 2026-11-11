@@ -297,9 +297,8 @@ pub fn ingest_parallel_raw<T: Ingestable>(
                             ),
                         };
                     }
-                    let elapsed = start.elapsed();
 
-                    elapsed
+                    start.elapsed()
                 }
             }).unwrap()
         })
