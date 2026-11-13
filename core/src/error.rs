@@ -283,6 +283,34 @@ where
     }
 }
 
+impl<E> Leveled for TracedError<E> {
+    type Res = LeveledError<Self>;
+
+    #[inline]
+    fn as_warn(self) -> Self::Res {
+        LeveledError::warn(self)
+    }
+
+    #[inline]
+    fn as_error(self) -> Self::Res {
+        LeveledError::error(self)
+    }
+}
+
+impl Leveled for anyhow::Error {
+    type Res = LeveledError<Self>;
+
+    #[inline]
+    fn as_warn(self) -> Self::Res {
+        LeveledError::warn(self)
+    }
+
+    #[inline]
+    fn as_error(self) -> Self::Res {
+        LeveledError::error(self)
+    }
+}
+
 // NOTE: This type is necessary to avoid some conflicting implementations errors,
 //   and said implementations are necessary to avoid .
 #[repr(transparent)]
