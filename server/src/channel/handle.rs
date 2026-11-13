@@ -148,6 +148,7 @@ impl ChannelHandle {
         );
     }
 
+    #[tracing::instrument(level = "info", skip_all, fields(%mode, peer = %stream.peer_addr()?))]
     fn handle_stream(
         &mut self,
         mode: ChannelMode,
@@ -173,7 +174,8 @@ impl ChannelHandle {
             // Never read more than the free space. `buf[len..]` is non-empty here,
             // because we error out below whenever the buffer is full, so a
             // 0-byte read really means EOF.
-            let n = match stream.read(&mut buf[len..]) {
+            let n = match tracing::info_span!("tcp_read").in_scope(|| stream.read(&mut buf[len..]))
+            {
                 Ok(0) => break 'handler Ok(()),
                 Ok(n) => n,
                 Err(error) => break 'handler Err(error).as_error(),

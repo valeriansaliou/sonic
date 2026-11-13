@@ -220,6 +220,7 @@ impl<'this> ChannelMessageMode for ChannelMessageModeSearch<'this> {
 }
 
 impl<'this> ChannelMessageMode for ChannelMessageModeIngest<'this> {
+    #[tracing::instrument(level = "debug", skip_all, fields(?message), err(level = "warn"))]
     fn handle(
         &mut self,
         message: &str,
