@@ -143,20 +143,29 @@ impl Transport for SonicStream {
     }
 
     fn flush_writes(&mut self) -> std::io::Result<usize> {
-        use std::io::Write as _;
+        use bytes::Buf as _;
+        use std::io::{ErrorKind, Write as _};
 
-        if self.write_buf.is_empty() {
-            return Ok(0);
-        }
+        let mut total = 0;
 
-        match self.stream.write_all(&self.write_buf) {
-            Ok(()) => {
-                let written = self.write_buf.len();
-                self.write_buf.clear();
-                Ok(written)
+        while !self.write_buf.is_empty() {
+            match self.stream.write(&self.write_buf) {
+                Ok(0) => return Err(ErrorKind::WriteZero.into()),
+                Ok(n) => {
+                    // Keep only the unsent tail.
+                    self.write_buf.advance(n);
+                    total += n;
+                }
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == ErrorKind::WouldBlock && total > 0 => {
+                    // Partial progress; tail stays queued.
+                    return Ok(total);
+                }
+                Err(e) => return Err(e),
             }
-            Err(err) => Err(err),
         }
+
+        Ok(total)
     }
 }
 
