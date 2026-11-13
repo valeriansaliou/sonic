@@ -21,6 +21,22 @@ macro_rules! constant {
     };
 }
 
+#[macro_export]
+macro_rules! env_bool {
+    ($vis:vis $var:ident, default: $default:expr) => {
+        $vis static $var: LazyLock<bool> = LazyLock::new(|| {
+            std::env::var(stringify!($var)).map_or_else(
+                |_err| {
+                    let default = $default;
+                    tracing::info!("`{var}` not configured, using {default:?} as default.", var = stringify!($var));
+                    default
+                },
+                |s| matches!(s.as_str(), "1" | "true"),
+            )
+        });
+    };
+}
+
 // NOTE: We initialize `SONIC_BIN_PATH` lazily to avoid logging the
 //   “Environment variable "SONIC_BIN" not found” warning on
 //   `--load-baseline`.
@@ -55,71 +71,12 @@ pub static SONIC_BIN_PATH: LazyLock<PathBuf> = LazyLock::new(|| {
         })
 });
 
-pub static SHOW_PROGRESS: LazyLock<bool> = LazyLock::new(|| {
-    std::env::var("SHOW_PROGRESS").map_or_else(
-        |_err| {
-            let default = false;
-            tracing::info!("`SHOW_PROGRESS` not configured, using {default:?} as default.");
-            default
-        },
-        |s| matches!(s.as_str(), "1" | "true"),
-    )
-});
-
-pub static SHOW_PROGRESS_SUMMARY: LazyLock<bool> = LazyLock::new(|| {
-    std::env::var("SHOW_PROGRESS_SUMMARY").map_or_else(
-        |_err| {
-            let default = true;
-            tracing::info!("`SHOW_PROGRESS_SUMMARY` not configured, using {default:?} as default.");
-            default
-        },
-        |s| matches!(s.as_str(), "1" | "true"),
-    )
-});
-
-pub static SHOW_STATS: LazyLock<bool> = LazyLock::new(|| {
-    std::env::var("SHOW_STATS").map_or_else(
-        |_err| {
-            let default = true;
-            tracing::info!("`SHOW_STATS` not configured, using {default:?} as default.");
-            default
-        },
-        |s| matches!(s.as_str(), "1" | "true"),
-    )
-});
-
-pub static PUSH_USE_NEW: LazyLock<bool> = LazyLock::new(|| {
-    std::env::var("PUSH_USE_NEW").map_or_else(
-        |_err| {
-            let default = true;
-            tracing::info!("`PUSH_USE_NEW` not configured, using {default:?} as default.");
-            default
-        },
-        |s| matches!(s.as_str(), "1" | "true"),
-    )
-});
-
-pub static PUSH_NO_INDEX: LazyLock<bool> = LazyLock::new(|| {
-    std::env::var("PUSH_NO_INDEX").map_or_else(
-        |_err| {
-            let default = false;
-            tracing::info!("`PUSH_NO_INDEX` not configured, using {default:?} as default.");
-            default
-        },
-        |s| matches!(s.as_str(), "1" | "true"),
-    )
-});
-
-pub static AUTO_CLEANUP: LazyLock<bool> = LazyLock::new(|| {
-    std::env::var("AUTO_CLEANUP").map_or_else(
-        |_err| {
-            let default = true;
-            tracing::info!("`AUTO_CLEANUP` not configured, using {default:?} as default.");
-            default
-        },
-        |s| matches!(s.as_str(), "1" | "true"),
-    )
-});
+env_bool!(pub SHOW_PROGRESS, default: false);
+env_bool!(pub SHOW_PROGRESS_SUMMARY, default: true);
+env_bool!(pub SHOW_STATS, default: true);
+env_bool!(pub PUSH_USE_NEW, default: true);
+env_bool!(pub PUSH_NO_INDEX, default: false);
+env_bool!(pub AUTO_CLEANUP, default: true);
 
 pub static BENCH_CONF: LazyLock<String> = LazyLock::new(|| {
     std::env::var("BENCH_CONF").unwrap_or_else(|_err| {

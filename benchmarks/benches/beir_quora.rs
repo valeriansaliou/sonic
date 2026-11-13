@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use sonic_benchmarks::huggingface::download::download_files;
-use sonic_benchmarks::prelude::*;
 use sonic_benchmarks::util::client_helpers::{trigger_compact, trigger_flush};
+use sonic_benchmarks::{env_bool, prelude::*};
 
 use crate::common::*;
 
@@ -47,15 +47,7 @@ static RETAIN_WORD_OBJECTS: LazyLock<usize> = LazyLock::new(|| {
         .unwrap_or(1000)
 });
 
-static STOPWORDS_ENABLED: LazyLock<bool> = LazyLock::new(|| {
-    std::env::var("BEIR_STOPWORDS")
-        .map(|value| match value.as_str() {
-            "true" | "1" => true,
-            "false" | "0" => false,
-            _ => panic!("env variable `BEIR_STOPWORDS` should be a boolean"),
-        })
-        .unwrap_or(true)
-});
+env_bool!(STOPWORDS_ENABLED, default: true);
 
 static BENCHMARK_LANG: LazyLock<Lang<'static>> =
     LazyLock::new(|| Lang(if *STOPWORDS_ENABLED { "eng" } else { "none" }));
