@@ -13,7 +13,7 @@ categories = []
 authors = { workspace = true }
 publish = false
 autolib = false
-autobins = false
+autobins = true
 autoexamples = false
 autotests = false
 autobenches = false

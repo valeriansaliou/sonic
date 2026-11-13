@@ -109,12 +109,14 @@ tasks:
 
   cargo-bench:
     internal: true
-    cmd: cargo bench -p sonic-benchmarks --locked --profile {{ .CARGO_PROFILE }} {{ .CLI_ARGS }}
+    cmd: cargo {{ if .BENCH_IS_BIN }}run{{ else }}bench{{ end }} -p sonic-benchmarks --locked --profile {{ .CARGO_PROFILE }} {{ .CLI_ARGS }}
     preconditions:
       - sh: '! lsof -iTCP:1491 -sTCP:LISTEN'
         msg: >-
           Address '[::1]:1491' already in use.
           Check `lsof -iTCP:1491 -sTCP:LISTEN` anc kill the process.
+    vars:
+      BENCH_IS_BIN: { ref: has "--bin" .CLI_ARGS_LIST }
     env:
       CRITERION_HOME: '{{ .MAIN_WORKTREE_PATH }}/target/criterion'
       CARGO_PROFILE: { ref: .CARGO_PROFILE }
