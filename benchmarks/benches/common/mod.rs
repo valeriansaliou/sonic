@@ -8,8 +8,6 @@
 
 use std::{path::PathBuf, sync::LazyLock};
 
-pub const SONIC_BENCH_PASSWORD: &str = "SecretPassword";
-
 pub static SONIC_BENCH_TRACES_PATH: LazyLock<PathBuf> = LazyLock::new(|| {
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("bench-traces");
 

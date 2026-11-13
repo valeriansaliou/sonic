@@ -18,8 +18,6 @@ use sonic_benchmarks::huggingface::wikipedia::WikipediaArticle;
 use sonic_benchmarks::huggingface::wikipedia_common::*;
 use sonic_benchmarks::prelude::*;
 
-use crate::common::SONIC_BENCH_PASSWORD;
-
 static SHARD_PATHS: LazyLock<Vec<PathBuf>> =
     LazyLock::new(|| download_shards("wikimedia/wikipedia", "20231101.simple", None));
 

@@ -18,8 +18,6 @@ use sonic_benchmarks::huggingface::download::download_files;
 use sonic_benchmarks::util::client_helpers::{trigger_compact, trigger_flush};
 use sonic_benchmarks::{env_bool, prelude::*};
 
-use crate::common::*;
-
 const COLLECTION: &str = "beir-quora";
 const BUCKET: &str = "default";
 

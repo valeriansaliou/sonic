@@ -71,6 +71,8 @@ pub static SONIC_BIN_PATH: LazyLock<PathBuf> = LazyLock::new(|| {
         })
 });
 
+pub const SONIC_BENCH_PASSWORD: &str = "SecretPassword";
+
 pub const BENCH_DATA_PATH: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/target/tmp/bench-data/",
