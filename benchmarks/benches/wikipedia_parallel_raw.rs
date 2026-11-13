@@ -25,8 +25,8 @@ use sonic_benchmarks::huggingface::NSHARDS;
 use sonic_benchmarks::huggingface::download::download_shards;
 use sonic_benchmarks::huggingface::load::iter_shard;
 use sonic_benchmarks::huggingface::wikipedia::WikipediaArticle;
+use sonic_benchmarks::prelude::*;
 use sonic_benchmarks::util::logging::{CompactThousands, HumanBytes};
-use sonic_benchmarks::{new_raw_run_context, prelude::*};
 use sonic_server::config::*;
 
 use crate::parallelism_common::prefetch::spawn_prefetcher;
