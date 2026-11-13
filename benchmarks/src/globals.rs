@@ -109,6 +109,7 @@ env_bool!(pub SHOW_STATS, default: true);
 env_bool!(pub PUSH_USE_NEW, default: true);
 env_bool!(pub PUSH_NO_INDEX, default: false);
 env_bool!(pub AUTO_CLEANUP, default: true);
+env_bool!(pub TELEMETRY_ENABLED, default: false);
 
 pub static BENCH_CONF: LazyLock<String> = LazyLock::new(|| {
     std::env::var("BENCH_CONF").unwrap_or_else(|_err| {

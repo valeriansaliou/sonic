@@ -56,12 +56,14 @@ fn criterion_benchmark(c: &mut Criterion) {
     // No need to warm up for 3 seconds (default).
     group.warm_up_time(Duration::from_secs(1));
 
+    let limit = if *TELEMETRY_ENABLED { Some(20) } else { None };
+
     let articles = || {
         articles_iter()
-        // .filter(|a| a.text.as_bytes().len() > 2000)
-        // .filter(|a| a.text.as_bytes().len() < 8000)
-        // .filter(|a| a.text.as_bytes().len() > 20000)
-        // .take(20000)
+            // .filter(|a| a.text.as_bytes().len() > 2000)
+            // .filter(|a| a.text.as_bytes().len() < 8000)
+            // .filter(|a| a.text.as_bytes().len() > 20000)
+            .take(limit.unwrap_or(usize::MAX))
     };
 
     // Lower sample size as what we’re measuring is quite long to execute.
