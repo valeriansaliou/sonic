@@ -349,7 +349,7 @@ impl<'db> KvRepositoryRead<'db> {
                 Ok(Some(value_decoded))
             }
             None => {
-                tracing::debug!("Found no value");
+                tracing::debug!(%key, "Found no value");
 
                 Ok(None)
             }
