@@ -201,7 +201,7 @@ impl ChannelHandle {
                     break 'handler Ok(());
                 }
 
-                line_start = line_end + 1;
+                line_start = line_end + BUFFER_LINE_SEPARATOR.len_utf8();
                 cursor = line_start;
             }
 
