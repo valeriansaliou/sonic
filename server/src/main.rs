@@ -85,6 +85,13 @@ fn make_app_args() -> AppArgs {
 fn main() {
     LoggerConfig::init(
         std::env::var("SONIC_SERVER__LOG_LEVEL")
+            .and_then(|level| {
+                if level.is_empty() {
+                    Err(std::env::VarError::NotPresent)
+                } else {
+                    Ok(level)
+                }
+            })
             .map(|level| EnvFilter::from_str(&level).expect("invalid log level"))
             .unwrap_or(EnvFilter::new("warn")),
     );
