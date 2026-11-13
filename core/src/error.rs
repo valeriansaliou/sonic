@@ -271,11 +271,13 @@ where
     type Res = Result<T, Error>;
 
     #[inline]
+    #[track_caller]
     fn as_warn(self) -> Self::Res {
         self.map_err(|error| Error::from(error).as_warn())
     }
 
     #[inline]
+    #[track_caller]
     fn as_error(self) -> Self::Res {
         self.map_err(|error| Error::from(error).as_error())
     }
