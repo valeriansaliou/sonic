@@ -33,6 +33,10 @@ mod channel;
 mod connection;
 mod multiplexer;
 
+// Re-export some dependencies which are part of the public API.
+pub use bytes;
+pub use mio;
+
 #[cfg(feature = "raw-api")]
 pub use crate::channel::Command;
 #[cfg(not(feature = "raw-api"))]
