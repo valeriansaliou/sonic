@@ -11,8 +11,9 @@ use std::sync::{Arc, LazyLock, atomic};
 
 use sonic_client::SonicMultiplexer;
 
-use crate::globals::SONIC_BIN_PATH;
+use crate::globals::{BENCH_DATA_PATH, SONIC_BIN_PATH};
 use crate::util::logging::SERVER_LOG_LEVEL;
+use crate::util::path_guard::PathGuard;
 
 #[cfg(feature = "analysis")]
 pub mod analysis;
@@ -36,7 +37,7 @@ pub mod prelude {
     pub use crate::util::itertools::Join as _;
     pub use crate::util::logging::{LoggingOptions, init_logging};
     pub use crate::util::random;
-    pub use crate::{Ingestable, RunContext, new_empty_data_path};
+    pub use crate::{Ingestable, RunContext, new_empty_data_path, new_raw_run_context};
 }
 
 pub struct RunContext {
@@ -85,6 +86,16 @@ pub fn new_run_id() -> u16 {
     static RUN_COUNTER: AtomicU16 = AtomicU16::new(0);
 
     RUN_COUNTER.fetch_add(1, atomic::Ordering::SeqCst)
+}
+
+pub fn new_raw_run_context() -> (u16, PathGuard) {
+    let run_id = new_run_id();
+
+    let data_path = new_empty_data_path(BENCH_DATA_PATH, run_id);
+
+    let data_guard = PathGuard(data_path);
+
+    (run_id, data_guard)
 }
 
 impl RunContext {

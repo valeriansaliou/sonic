@@ -35,7 +35,7 @@ use sonic_benchmarks::util::logging::HumanBytes;
 use sonic_benchmarks::util::logging::SERVER_LOG_LEVEL;
 use sonic_benchmarks::util::random::{SplitMix64, build_dictionary};
 
-use crate::common::{BENCH_DATA_PATH, SONIC_BENCH_PASSWORD, profiling_output};
+use crate::common::{SONIC_BENCH_PASSWORD, profiling_output};
 use crate::parallelism_common::prefetch::spawn_prefetcher;
 
 static DICTIONARY: LazyLock<Vec<String>> = LazyLock::new(|| {

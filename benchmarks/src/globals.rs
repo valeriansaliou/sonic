@@ -71,6 +71,12 @@ pub static SONIC_BIN_PATH: LazyLock<PathBuf> = LazyLock::new(|| {
         })
 });
 
+pub const BENCH_DATA_PATH: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/target/tmp/bench-data/",
+    env!("CARGO_CRATE_NAME")
+);
+
 env_bool!(pub SHOW_PROGRESS, default: false);
 env_bool!(pub SHOW_PROGRESS_SUMMARY, default: true);
 env_bool!(pub SHOW_STATS, default: true);

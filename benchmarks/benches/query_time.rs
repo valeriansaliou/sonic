@@ -22,7 +22,7 @@ use sonic_benchmarks::prelude::*;
 use sonic_benchmarks::profiling::PROFILING_MODE;
 use sonic_client::search::QuerySnippetsConfig;
 
-use crate::common::{BENCH_DATA_PATH, SONIC_BENCH_PASSWORD, profiling_output};
+use crate::common::{SONIC_BENCH_PASSWORD, profiling_output};
 use crate::parallelism_common::*;
 
 const COLLECTION: &str = "wikipedia";
