@@ -75,7 +75,7 @@ fn criterion_benchmark(c: &mut Criterion) {
 
                 for _i in 0..iters {
                     let mut ctx = RunContext::new(true);
-                    ctx.start_sonic(&new_empty_data_path(BENCH_DATA_PATH, ctx.id), SONIC_BENCH_PASSWORD.to_owned(), |command| config.update_command(command));
+                    ctx.start_sonic(None, SONIC_BENCH_PASSWORD.to_owned(), |command| config.update_command(command));
                     ctx.wait_until_ready();
 
                     let multiplexer = SonicMultiplexer::new().unwrap();
@@ -162,7 +162,7 @@ fn criterion_benchmark(c: &mut Criterion) {
 
                 for _i in 0..iters {
                     let mut ctx = RunContext::new(true);
-                    ctx.start_sonic(&new_empty_data_path(BENCH_DATA_PATH, ctx.id), SONIC_BENCH_PASSWORD.to_owned(), |command| command
+                    ctx.start_sonic(None, SONIC_BENCH_PASSWORD.to_owned(), |command| command
                         .env("SONIC_STORE__FST__GRAPH__CONSOLIDATE_AFTER", "3600")
                         .env("SONIC_STORE__FST__POOL__INACTIVE_AFTER", "3700")
                         .env("SONIC_STORE__KV__DATABASE__FLUSH_AFTER", "3600")

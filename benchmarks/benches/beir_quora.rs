@@ -277,15 +277,19 @@ fn start_sonic() -> RunContext {
     eprintln!("Running BEIR Quora using {SONIC_BIN_PATH:?}");
 
     let mut ctx = RunContext::new(false);
-    ctx.start_sonic(data_path, SONIC_BENCH_PASSWORD.to_owned(), |command| {
-        command
-            .env("SONIC_SEARCH__QUERY_LIMIT_DEFAULT", QUERY_LIMIT.to_string())
-            .env("SONIC_SEARCH__QUERY_LIMIT_MAXIMUM", QUERY_LIMIT.to_string())
-            .env(
-                "SONIC_SEARCH__QUERY_RETAIN_WORD_OBJECTS",
-                RETAIN_WORD_OBJECTS.to_string(),
-            )
-    });
+    ctx.start_sonic(
+        Some(data_path),
+        SONIC_BENCH_PASSWORD.to_owned(),
+        |command| {
+            command
+                .env("SONIC_SEARCH__QUERY_LIMIT_DEFAULT", QUERY_LIMIT.to_string())
+                .env("SONIC_SEARCH__QUERY_LIMIT_MAXIMUM", QUERY_LIMIT.to_string())
+                .env(
+                    "SONIC_SEARCH__QUERY_RETAIN_WORD_OBJECTS",
+                    RETAIN_WORD_OBJECTS.to_string(),
+                )
+        },
+    );
     ctx.wait_until_ready();
 
     ctx

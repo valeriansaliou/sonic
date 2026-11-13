@@ -543,11 +543,9 @@ pub fn ingest_parallel<T: Ingestable>(
     total_bytes: u64,
     bucket_count: usize,
 ) -> IngestResponse {
-    ctx.start_sonic(
-        &new_empty_data_path(BENCH_DATA_PATH, ctx.id),
-        SONIC_BENCH_PASSWORD.to_owned(),
-        |command| command.arg("-c").arg(sonic_conf_path),
-    );
+    ctx.start_sonic(None, SONIC_BENCH_PASSWORD.to_owned(), |command| {
+        command.arg("-c").arg(sonic_conf_path)
+    });
 
     if let Some(profiling_mode) = PROFILING_MODE.as_ref() {
         ctx.start_profiling(profiling_mode, profiling_output(Some(bench_name)));
@@ -587,26 +585,22 @@ pub fn run_bench<const N: usize>(
 ) {
     let bench_state = Mutex::new(LazyLock::new(|| {
         let mut ctx = RunContext::new(true);
-        ctx.start_sonic(
-            &new_empty_data_path(BENCH_DATA_PATH, ctx.id),
-            SONIC_BENCH_PASSWORD.to_owned(),
-            |command| {
-                update_command(command)
-                    .env(
-                        "SONIC_SERVER__LOG_LEVEL",
-                        format!(
-                            "{},rocksdb::statistics=info",
-                            SERVER_LOG_LEVEL.unwrap_or(tracing::Level::WARN)
-                        ),
-                    )
-                    // Disable background tasks (we’ll run them manually).
-                    .env("SONIC_STORE__FST__GRAPH__CONSOLIDATE_AFTER", "3600")
-                    .env("SONIC_STORE__FST__POOL__INACTIVE_AFTER", "3700")
-                    .env("SONIC_STORE__KV__DATABASE__FLUSH_AFTER", "3600")
-                    .env("SONIC_STORE__KV__POOL__INACTIVE_AFTER", "3700")
-                    .env("RUST_BACKTRACE", "full")
-            },
-        );
+        ctx.start_sonic(None, SONIC_BENCH_PASSWORD.to_owned(), |command| {
+            update_command(command)
+                .env(
+                    "SONIC_SERVER__LOG_LEVEL",
+                    format!(
+                        "{},rocksdb::statistics=info",
+                        SERVER_LOG_LEVEL.unwrap_or(tracing::Level::WARN)
+                    ),
+                )
+                // Disable background tasks (we’ll run them manually).
+                .env("SONIC_STORE__FST__GRAPH__CONSOLIDATE_AFTER", "3600")
+                .env("SONIC_STORE__FST__POOL__INACTIVE_AFTER", "3700")
+                .env("SONIC_STORE__KV__DATABASE__FLUSH_AFTER", "3600")
+                .env("SONIC_STORE__KV__POOL__INACTIVE_AFTER", "3700")
+                .env("RUST_BACKTRACE", "full")
+        });
 
         // Pre-populate Sonic.
         prepopulate(&ctx);

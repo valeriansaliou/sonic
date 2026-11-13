@@ -105,12 +105,16 @@ fn criterion_benchmark(c: &mut Criterion) {
     if !data_path.exists() {
         std::fs::create_dir_all(data_path).unwrap();
 
-        ctx.start_sonic(data_path, SONIC_BENCH_PASSWORD.to_owned(), |command| {
-            command
-                .arg("-c")
-                .arg(sonic_conf_path)
-                .env("SONIC_SERVER__LOG_LEVEL", "error")
-        });
+        ctx.start_sonic(
+            Some(data_path),
+            SONIC_BENCH_PASSWORD.to_owned(),
+            |command| {
+                command
+                    .arg("-c")
+                    .arg(sonic_conf_path)
+                    .env("SONIC_SERVER__LOG_LEVEL", "error")
+            },
+        );
 
         ctx.wait_until_ready();
 
@@ -135,9 +139,11 @@ fn criterion_benchmark(c: &mut Criterion) {
         ctx.stop_sonic();
     }
 
-    ctx.start_sonic(data_path, SONIC_BENCH_PASSWORD.to_owned(), |command| {
-        command.arg("-c").arg(sonic_conf_path)
-    });
+    ctx.start_sonic(
+        Some(data_path),
+        SONIC_BENCH_PASSWORD.to_owned(),
+        |command| command.arg("-c").arg(sonic_conf_path),
+    );
 
     ctx.wait_until_ready();
 

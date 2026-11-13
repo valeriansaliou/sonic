@@ -113,7 +113,7 @@ pub fn start_sonic_prepopulated<Articles: Iterator<Item = WikipediaArticle>>(
         .or_insert_with(|| {
             let data_path = data_path.join("prepopulated");
 
-            ctx.start_sonic(&data_path, String::clone(&password), |command| {
+            ctx.start_sonic(Some(&data_path), String::clone(&password), |command| {
                 apply_normalization(normalization_config, command)
             });
 
@@ -192,7 +192,7 @@ pub fn start_sonic_prepopulated<Articles: Iterator<Item = WikipediaArticle>>(
         })
         .as_path();
 
-    ctx.start_sonic(path, password, |command| {
+    ctx.start_sonic(Some(path), password, |command| {
         update_command(apply_normalization(normalization_config, command))
     });
 }

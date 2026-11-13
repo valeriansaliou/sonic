@@ -106,7 +106,7 @@ impl RunContext {
     /// [`wait_until_ready`]: Self::wait_until_ready
     pub fn start_sonic(
         &mut self,
-        data_path: &Path,
+        data_path: Option<&Path>,
         password: String,
         update_command: impl FnOnce(&mut Command) -> &mut Command,
     ) {
@@ -114,6 +114,11 @@ impl RunContext {
 
         eprintln!();
         tracing::info!("Running {:?}", SONIC_BIN_PATH.as_path());
+
+        let data_path = data_path.map_or_else(
+            || new_empty_data_path(BENCH_DATA_PATH, self.id),
+            Path::to_path_buf,
+        );
 
         if !data_path.exists() {
             panic!("No such directory: {data_path:?}");
