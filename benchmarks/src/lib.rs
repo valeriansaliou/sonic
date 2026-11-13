@@ -133,6 +133,9 @@ impl RunContext {
                 SERVER_LOG_LEVEL.unwrap_or(tracing::Level::WARN)
             ),
         ))
+        .env("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318")
+        .env("OTEL_SERVICE_NAME", "sonic")
         .env("SONIC_CHANNEL__INET", self.addr.to_string())
         .env("SONIC_STORE__KV__PATH", data_path.join("kv"))
         .env("SONIC_STORE__FST__PATH", data_path.join("fst"))
