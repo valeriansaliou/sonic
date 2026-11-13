@@ -230,13 +230,15 @@ pub fn ingest_parallel_inner<T: Ingestable>(
 
     tracing::info!("Ingesting…");
 
-    let (articles, loader) = spawn_prefetcher(100000, || {
+    let prefetch_limit = 100_000.min(articles_count);
+
+    let (articles, loader) = spawn_prefetcher(prefetch_limit, || {
         let mut src = articles_iter.enumerate();
         move || src.next()
     });
 
     // Optional warm-up so the benchmark never starts on an empty buffer.
-    while articles.buffered() < 100000 {
+    while articles.buffered() < prefetch_limit {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 
