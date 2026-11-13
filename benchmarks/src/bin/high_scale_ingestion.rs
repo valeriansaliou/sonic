@@ -1,0 +1,198 @@
+// Sonic
+//
+// Fast, lightweight and schema-less search backend
+// Copyright: 2026, Rémi Bardon <remi@remibardon.name>
+// License: Mozilla Public License v2.0 (MPL v2.0)
+
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use sonic_benchmarks::huggingface::download::download_shards;
+use sonic_benchmarks::huggingface::load::iter_shard;
+use sonic_benchmarks::huggingface::wikipedia::WikipediaArticle;
+use sonic_benchmarks::prelude::*;
+
+const COLLECTION: &str = "bench";
+
+static NSHARDS: LazyLock<usize> = LazyLock::new(|| {
+    use sonic_benchmarks::huggingface::NSHARDS;
+    constant!(NSHARDS, default: 4)
+});
+
+env_usize!(PIPELINING_LIMIT, default: 100);
+
+static SHARD_PATHS: LazyLock<Vec<PathBuf>> =
+    LazyLock::new(|| download_shards("wikimedia/wikipedia", "20231101.en", Some(*NSHARDS)));
+
+/// Average size of one shard.
+///
+/// Used to compute a predicted total size without having to iterate all shards
+/// beforehand (very costly and usually not doable in production).
+///
+/// The “bulk load” configuration preset computes heuristics based on
+/// approximates and adds a margin. It doesn’t need exact data as input.
+/// The only reason we could want exact data is for logging progress, but we
+/// chose to keep this benchmark as close to real-world production scenarios.
+const AVG_SHARD_SIZE: usize = 400 * 1024 * 1024; // 400MiB. Empirical value (first 16 shards average 375MiB).
+
+fn items_iter() -> impl Iterator<Item = WikipediaArticle> {
+    let limit = if *TELEMETRY_ENABLED { Some(20) } else { None };
+
+    (SHARD_PATHS.iter())
+        .flat_map(iter_shard::<WikipediaArticle>)
+        .take(limit.unwrap_or(usize::MAX))
+}
+
+fn main() {
+    const BUCKET: &str = "default";
+
+    // assert!(
+    //     SONIC_CONFS.is_empty(),
+    //     "This benchmark doesn’t support custom Sonic configurations (yet)."
+    // );
+
+    init_logging(
+        Some(concat!(
+            env!("CARGO_CRATE_NAME"),
+            "=info,sonic_benchmarks::util::logging_transport=debug"
+        )),
+        LoggingOptions {
+            default_log_level: tracing::Level::WARN,
+            with_target: false,
+            with_file: false,
+            with_line_number: false,
+            with_level: true,
+            with_thread_ids: false,
+        },
+    );
+
+    let mut ctx = RunContext::new(*AUTO_CLEANUP);
+
+    ctx.start_sonic(None, SONIC_BENCH_PASSWORD.to_owned(), |command| command);
+    ctx.wait_until_ready();
+
+    let multiplexer = SonicMultiplexer::new().unwrap();
+
+    let (bench_conf_name, bench_conf) = {
+        let (bench_conf_name, bench_conf_path) = {
+            let bench_confs = BENCH_CONFS.as_slice();
+            assert_eq!(
+                bench_confs.len(),
+                1,
+                "This benchmark supports only one bench configuration"
+            );
+            bench_confs.first().unwrap()
+        };
+
+        (bench_conf_name, BenchConfig::from_path(bench_conf_path))
+    };
+
+    // let bench_name = format!("[bench={bench_conf_name}][sonic={sonic_conf_name}]");
+    let bench_name = format!("[bench={bench_conf_name}]");
+
+    let fixme = "Move macro";
+    macro_rules! timed {
+        ($label:literal $code:block) => {{
+            let start = std::time::Instant::now();
+
+            $code
+
+            tracing::info!("{label} took {elapsed:?}", label = $label, elapsed = start.elapsed());
+        }};
+    }
+
+    {
+        let control =
+            SonicChannelControlBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &multiplexer)
+                .unwrap();
+
+        let mut args = Vec::with_capacity(1);
+
+        assert!((control.channel_info().caps).contains(&Box::from("preset-bulk-load")));
+
+        // NOTE: Even if we ingest only very few items when telemetry is enabled,
+        //   we keep considering all of `NSHARDS` so the dynamic configuration stays
+        //   the same as if telemetry wasn’t enabled (to not affect measurements).
+        let total_bytes_estimate = AVG_SHARD_SIZE * (*NSHARDS);
+
+        let mut bulk_load_preset_config = bench_conf.preset_bulk_load.clone().unwrap();
+
+        let dyn_config = serde_json::json!({ "total_bytes": total_bytes_estimate });
+
+        (bulk_load_preset_config.as_object_mut().unwrap())
+            .extend(dyn_config.as_object().unwrap().clone());
+
+        args.push(format!(
+            "preset.bulk_load({})",
+            serde_json::to_string(&bulk_load_preset_config).unwrap()
+        ));
+
+        control.config_set(COLLECTION, &args).unwrap();
+
+        drop(control);
+    }
+
+    // Ingest corpus.
+    timed!("ingest" {
+        let ingest =
+            SonicChannelIngestBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &multiplexer)
+                .unwrap();
+
+        let mut counter = 0;
+
+        ingest
+            .pipeline(
+                items_iter(),
+                sonic_client::ingest::PipeliningOptions {
+                    pipelining_limit: *PIPELINING_LIMIT,
+                    ..Default::default()
+                },
+                |sonic, item| {
+                    // if item.id() == "5940150" {
+                    //     dbg!(item.data());
+                    // }
+
+                    (sonic.push_with_options(
+                        COLLECTION,
+                        BUCKET,
+                        item.id(),
+                        item.data(),
+                        &[&Lang("eng"), &NoIndex],
+                    ), item.id)
+                },
+                |_id, res| {
+                    counter += 1;
+                    res.map_err(Box::from)
+                },
+            )
+            .unwrap();
+
+        tracing::info!("Ingested {counter} items.");
+    });
+
+    // Build index.
+
+    tracing::info!("Done.");
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BenchConfig {
+    #[serde(default)]
+    pub preset_bulk_load: Option<serde_json::Value>,
+}
+
+impl BenchConfig {
+    pub fn from_path(bench_conf_path: &Path) -> Self {
+        config::Config::builder()
+            .add_source(config::File::new(
+                bench_conf_path.to_str().unwrap(),
+                config::FileFormat::Toml,
+            ))
+            .build()
+            .unwrap()
+            .try_deserialize::<BenchConfig>()
+            .unwrap()
+    }
+}
