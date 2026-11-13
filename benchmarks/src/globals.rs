@@ -37,6 +37,30 @@ macro_rules! env_bool {
     };
 }
 
+#[macro_export]
+macro_rules! env_usize {
+    ($vis:vis $var:ident) => {
+        $vis static $var: LazyLock<Option<usize>> = LazyLock::new(|| {
+            std::env::var(stringify!($var))
+                .map(|s| s.parse::<usize>().unwrap())
+                .ok()
+        });
+    };
+
+    ($vis:vis $var:ident, default: $default:expr) => {
+        $vis static $var: LazyLock<usize> = LazyLock::new(|| {
+            std::env::var(stringify!($var)).map_or_else(
+                |_err| {
+                    let default = $default;
+                    tracing::info!("`{var}` not configured, using {default:?} as default.", var = stringify!($var));
+                    default
+                },
+                |s| s.parse::<usize>().unwrap(),
+            )
+        });
+    };
+}
+
 // NOTE: We initialize `SONIC_BIN_PATH` lazily to avoid logging the
 //   “Environment variable "SONIC_BIN" not found” warning on
 //   `--load-baseline`.

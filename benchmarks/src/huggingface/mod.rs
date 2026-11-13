@@ -13,8 +13,4 @@ pub mod load;
 pub mod wikipedia;
 pub mod wikipedia_common;
 
-pub static NSHARDS: LazyLock<Option<usize>> = LazyLock::new(|| {
-    std::env::var("NSHARDS")
-        .map(|s| s.parse::<usize>().unwrap())
-        .ok()
-});
+crate::env_usize!(pub NSHARDS);
