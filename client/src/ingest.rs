@@ -5,6 +5,7 @@
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
 use crate::channel::{ChannelMode, SonicChannel};
+use crate::logging::*;
 use crate::util::errors::io_error_invalid_data;
 use crate::util::{impl_channel_structs, impl_fns, make_command};
 use crate::{AUTO_NEWLINE, options};
@@ -83,6 +84,107 @@ impl_fns!(
         self.push_with_options(collection, bucket, object, text, &[])
     }
 );
+
+#[derive(Debug)]
+pub struct PipeliningOptions {
+    pub pipelining_limit: usize,
+    pub no_fail_fast: bool,
+}
+
+impl Default for PipeliningOptions {
+    fn default() -> Self {
+        Self {
+            pipelining_limit: 10,
+            no_fail_fast: false,
+        }
+    }
+}
+
+impl self::LowLevelChannel {
+    fn pipeline<'this, Item, ItemId: std::fmt::Debug, T>(
+        &'this self,
+        mut items: impl Iterator<Item = Item>,
+        pipelining_options: PipeliningOptions,
+        action: impl Fn(&'this Self, Item) -> (Result<oneshot::Receiver<T>, std::io::Error>, ItemId),
+        mut callback: impl FnMut(ItemId, T) -> Result<(), Box<dyn std::error::Error>>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use std::collections::VecDeque;
+
+        let todo = "Make limit an enum that supports bytes limit and auto limit that calculates in-flight time with a ping";
+        let mut cmd_buffer = VecDeque::with_capacity(pipelining_options.pipelining_limit);
+
+        for item in items.by_ref().take(cmd_buffer.capacity()) {
+            let (send_res, item_id) = action(self, item);
+
+            let receiver = match send_res {
+                Ok(receiver) => receiver,
+                Err(error) if pipelining_options.no_fail_fast => {
+                    log_warn!("Error pipelining {item_id:?}: {error}");
+                    continue;
+                }
+                Err(error) => return Err(Box::new(error)),
+            };
+
+            cmd_buffer.push_back((item_id, receiver));
+        }
+
+        // PERF: Read value once as it’s behind a lock.
+        let recv_timeout = self.recv_timeout();
+
+        while let Some((recv_item_id, receiver)) = cmd_buffer.pop_front() {
+            // NOTE: This works for non-identified operations (e.g. `PUSH`) as
+            //   Sonic guarantees that responses will come in the same order as
+            //   requests were received.
+            let recv_res = receiver.recv_timeout(recv_timeout);
+
+            let cmd_res = match recv_res {
+                Ok(cmd_res) => cmd_res,
+                Err(error) if pipelining_options.no_fail_fast => {
+                    log_warn!("Recv timeout: {error}");
+                    continue;
+                }
+                Err(error) => return Err(Box::new(error)),
+            };
+
+            // Queue another command.
+            if let Some(item) = items.next() {
+                let (send_res, item_id) = action(self, item);
+
+                let receiver = match send_res {
+                    Ok(receiver) => receiver,
+                    Err(error) if pipelining_options.no_fail_fast => {
+                        log_warn!("Error pipelining {item_id:?}: {error}");
+                        continue;
+                    }
+                    Err(error) => return Err(Box::new(error)),
+                };
+
+                cmd_buffer.push_back((item_id, receiver));
+            }
+
+            callback(recv_item_id, cmd_res)?;
+        }
+
+        Ok(())
+    }
+}
+
+#[cfg(feature = "sync")]
+impl self::BlockingChannel {
+    pub fn pipeline<'this, Item, ItemId: std::fmt::Debug, T>(
+        &'this self,
+        items: impl Iterator<Item = Item>,
+        pipelining_options: PipeliningOptions,
+        action: impl Fn(
+            &'this self::LowLevelChannel,
+            Item,
+        ) -> (Result<oneshot::Receiver<T>, std::io::Error>, ItemId),
+        callback: impl FnMut(ItemId, T) -> Result<(), Box<dyn std::error::Error>>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.inner
+            .pipeline(items, pipelining_options, action, callback)
+    }
+}
 
 impl self::LowLevelChannel {
     fn push_with_options_inner(
