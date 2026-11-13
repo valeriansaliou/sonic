@@ -169,7 +169,10 @@ impl RunContext {
 
     pub fn stop_sonic(&mut self) {
         if let Some(mut sonic) = self.sonic.take() {
-            sonic.kill().unwrap();
+            std::process::Command::new("kill")
+                .args(["-INT", &sonic.id().to_string()])
+                .status()
+                .unwrap();
             sonic.wait().unwrap();
         }
     }
