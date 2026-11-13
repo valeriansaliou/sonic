@@ -440,7 +440,7 @@ pub fn ingest_parallel_inner<T: Ingestable>(
         drop(control);
     }
 
-    {
+    if !push_no_index {
         let ingest = LazyCell::new(|| {
             SonicChannelIngestBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &ctx.multiplexer)
                 .unwrap()
