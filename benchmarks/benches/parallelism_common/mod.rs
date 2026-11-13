@@ -127,17 +127,13 @@ pub fn ingest_parallel_inner<T: Ingestable>(
 
     let mut elapsed_total = Duration::ZERO;
 
-    let control = LazyCell::new(|| {
-        SonicChannelControlBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &ctx.multiplexer)
-            .unwrap()
-    });
-    let ingest = LazyCell::new(|| {
-        SonicChannelIngestBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &ctx.multiplexer)
-            .unwrap()
-    });
-
     {
         tracing::info!("Setting dynamic configuration…");
+
+        let control = LazyCell::new(|| {
+            SonicChannelControlBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &ctx.multiplexer)
+                .unwrap()
+        });
 
         let mut args: Vec<String> = Vec::with_capacity(4);
 
@@ -171,6 +167,8 @@ pub fn ingest_parallel_inner<T: Ingestable>(
         }
 
         control.config_set(collection, &args).unwrap();
+
+        drop(control);
     }
 
     let print_stats = Arc::new(AtomicBool::new(true));
@@ -427,78 +425,93 @@ pub fn ingest_parallel_inner<T: Ingestable>(
 
     elapsed_total += compact_duration.max(consolidate_duration);
 
-    if *config != ParallelBenchmarkConfig::default() {
-        tracing::info!("Resetting dynamic configuration…");
+    {
+        let control = LazyCell::new(|| {
+            SonicChannelControlBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &ctx.multiplexer)
+                .unwrap()
+        });
 
-        control.config_reset_all(collection).unwrap();
+        if *config != ParallelBenchmarkConfig::default() {
+            tracing::info!("Resetting dynamic configuration…");
+
+            control.config_reset_all(collection).unwrap();
+        }
+
+        drop(control);
     }
 
     {
-        tracing::info!("Ensuring documents have 1:1 matching IIDs…");
+        let ingest = LazyCell::new(|| {
+            SonicChannelIngestBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &ctx.multiplexer)
+                .unwrap()
+        });
 
-        let used_buckets = used_buckets.lock().unwrap();
+        {
+            tracing::info!("Ensuring documents have 1:1 matching IIDs…");
 
-        let count = (used_buckets.iter())
-            .map(|bucket| ingest.countb(collection, bucket).unwrap())
-            .sum::<usize>();
-        if count != articles_count {
-            // NOTE: Do not `panic` as some versions of Sonic had this bug and it
-            //   would render benchmark comparison impossible for no good reason.
-            tracing::error!(
-                "Data was indexed as more or fewer IIDs than there are articles (actual: {count}, expected: {articles_count})"
-            )
+            let used_buckets = used_buckets.lock().unwrap();
+
+            let count = (used_buckets.iter())
+                .map(|bucket| ingest.countb(collection, bucket).unwrap())
+                .sum::<usize>();
+            if count != articles_count {
+                // NOTE: Do not `panic` as some versions of Sonic had this bug and it
+                //   would render benchmark comparison impossible for no good reason.
+                tracing::error!(
+                    "Data was indexed as more or fewer IIDs than there are articles (actual: {count}, expected: {articles_count})"
+                )
+            }
         }
-    }
 
-    {
-        tracing::info!("Ensuring bucket count is correct…");
+        {
+            tracing::info!("Ensuring bucket count is correct…");
 
-        let bucket_count = used_buckets.lock().unwrap().len();
+            let bucket_count = used_buckets.lock().unwrap().len();
 
-        let count = ingest.countc(collection).unwrap();
-        if count != bucket_count {
-            // NOTE: Do not `panic` as some versions of Sonic had this bug and it
-            //   would render benchmark comparison impossible for no good reason.
-            tracing::error!(
-                ?used_buckets,
-                "Data was indexed as fewer buckets than expected (actual: {count}, expected: {bucket_count})"
-            )
+            let count = ingest.countc(collection).unwrap();
+            if count != bucket_count {
+                // NOTE: Do not `panic` as some versions of Sonic had this bug and it
+                //   would render benchmark comparison impossible for no good reason.
+                tracing::error!(
+                    ?used_buckets,
+                    "Data was indexed as fewer buckets than expected (actual: {count}, expected: {bucket_count})"
+                )
+            }
         }
+
+        drop(ingest);
+
+        // let search =
+        //     SonicChannelSearchBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &ctx.multiplexer)
+        //         .unwrap();
+        //
+        // {
+        //     tracing::info!("Testing a query with snippets…");
+        //
+        //     let start = Instant::now();
+        //
+        //     let query = "exanple";
+        //     let bucket = used_buckets.lock().unwrap().first().unwrap().clone();
+        //     let snippets = search
+        //         .query_snippets_with_options(
+        //             collection,
+        //             bucket,
+        //             query,
+        //             sonic_client::search::QuerySnippetsConfig::default(),
+        //             &[&Limit(4)],
+        //         )
+        //         .unwrap();
+        //
+        //     tracing::info!(elasped = ?start.elapsed(), "Got snippets: {snippets:?}");
+        // }
+        //
+        // drop(search);
+
+        // {
+        //     let term_count = ingest.legacy_countb(collection, BUCKET).unwrap();
+        //     tracing::info!("Final term count: {term_count}");
+        // }
     }
-
-    // let search =
-    //     SonicChannelSearchBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &ctx.multiplexer)
-    //         .unwrap();
-    //
-    // {
-    //     tracing::info!("Testing a query with snippets…");
-    //
-    //     let start = Instant::now();
-    //
-    //     let query = "exanple";
-    //     let bucket = used_buckets.lock().unwrap().first().unwrap().clone();
-    //     let snippets = search
-    //         .query_snippets_with_options(
-    //             collection,
-    //             bucket,
-    //             query,
-    //             sonic_client::search::QuerySnippetsConfig::default(),
-    //             &[&Limit(4)],
-    //         )
-    //         .unwrap();
-    //
-    //     tracing::info!(elasped = ?start.elapsed(), "Got snippets: {snippets:?}");
-    // }
-    //
-    // drop(search);
-
-    // {
-    //     let term_count = ingest.legacy_countb(collection, BUCKET).unwrap();
-    //     tracing::info!("Final term count: {term_count}");
-    // }
-
-    drop(control);
-    drop(ingest);
 
     let stats = IngestStats {
         ingest_duration,
