@@ -23,6 +23,9 @@
     clippy::needless_borrows_for_generic_args, // Style preference.
 )]
 
+#[cfg(all(feature = "telemetry", not(debug_assertions)))]
+compile_error!("Telemetry is intended for development purposes only.");
+
 mod channel;
 mod logger;
 mod tasker;
@@ -83,7 +86,11 @@ fn make_app_args() -> AppArgs {
 }
 
 fn main() {
-    LoggerConfig::init(
+    #[allow(
+        clippy::let_unit_value,
+        reason = "It’s not unit when telemetry is enabled."
+    )]
+    let _tracing_guard = LoggerConfig::init(
         std::env::var("SONIC_SERVER__LOG_LEVEL")
             .and_then(|level| {
                 if level.is_empty() {
@@ -150,6 +157,11 @@ fn main() {
         // Perform a FST consolidation (ensures all in-memory items are synced on-disk before \
         //   shutdown; otherwise we would lose all non-consolidated FST changes)
         fst_pool.consolidate(true, |_| true);
+
+        // Flush all remaining telemetry data.
+        #[cfg(feature = "telemetry")]
+        (_tracing_guard.shutdown())
+            .unwrap_or_else(|error| panic!("Failed shutting down Otel tracer: {error}"));
 
         tracing::info!("Stopped");
     });

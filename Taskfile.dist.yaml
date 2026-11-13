@@ -99,6 +99,18 @@ tasks:
     silent: true
     cmd: ./scripts/validate-dep-build-script-change.sh
 
+  telemetry:start:
+      desc: Start one or more collector(s) for telemetry logs collection.
+      cmds:
+        - docker compose -f scripts/otlp/otel-compose.yaml up -d
+        - scripts/otlp/otlp-exporters.sh start {{ .CLI_ARGS }}
+
+  telemetry:stop:
+    desc: Stop one or more collector(s) for telemetry logs collection.
+    cmds:
+      - scripts/otlp/otlp-exporters.sh stop {{ .CLI_ARGS }}
+      - docker compose -f scripts/otlp/otel-compose.yaml down
+
   lint:md:
     desc: Lints Markdown files. You can pass a rule name to check it individually.
     aliases: [lint:md:*]

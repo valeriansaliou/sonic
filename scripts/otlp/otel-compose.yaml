@@ -1,0 +1,21 @@
+name: sonic-local
+
+services:
+  # https://github.com/open-telemetry/opentelemetry-collector
+  otel-collector:
+    image: otel/opentelemetry-collector:0.165.0
+    volumes:
+      - ${OTEL_CONFIG_FILE:-./otel-collector-config.yaml}:/etc/otelcol/config.yaml:ro
+    ports:
+      - "4317:4317" # gRPC
+      - "4318:4318" # HTTP
+    networks:
+      sonic-otel-network: {}
+    # Do not show logs in the console.
+    attach: false
+
+networks:
+  sonic-otel-network:
+    name: sonic-otel-net-local
+    driver: bridge
+    enable_ipv6: true

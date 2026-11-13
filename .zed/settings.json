@@ -10,6 +10,7 @@
           "features": [
             "sonic-server/experimental-api",
             "sonic_client/experimental-api",
+            "sonic-server/telemetry",
           ],
           "extraArgs": ["--locked", "--offline"],
           // "autoreload": false,
