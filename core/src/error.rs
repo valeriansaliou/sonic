@@ -374,7 +374,7 @@ macro_rules! fields {
 
 // macro_rules! error {
 //     ($($tt:tt)+) => {
-//         crate::Error(crate::LeveledError { level: tracing::Level::ERROR, error: anyhow::anyhow!($($tt)+) })
+//         crate::LeveledError::new(tracing::Level::ERROR, anyhow::anyhow!($($tt)+))
 //     };
 // }
 // pub(crate) use error;
