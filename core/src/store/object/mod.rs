@@ -16,7 +16,6 @@ use crate::store::rocksdb::{
     GenericRocksDbStore, GenericRocksDbStorePub, RocksDbHandle, RocksDbWriteOptionsBuilder,
 };
 use crate::store::types::*;
-use crate::util::impl_int_enum;
 
 pub type ObjectStorePool = GenericKvStorePool<ObjectStore>;
 
@@ -118,25 +117,6 @@ impl Drop for ObjectStore {
     }
 }
 
-// MARK: Key
-
-// WARN: Don’t change values here, it would break the index! Only add new cases.
-// NOTE: There’s only one case for now, but it’s there to future-proof the
-//   Object store index structure. It’s considered the source of truth in
-//   Sonic v2, we must keep it backward compatible.
-impl_int_enum!(ObjectStoreKeyDiscriminator(u8):
-    Object (OBJECT) = 0,
-);
-
-// WARN: Don’t change values here, it would break the index! Only add new cases.
-// NOTE: There’s only one case for now, but it’s there to future-proof the
-//   Object store index structure. It’s considered the source of truth in
-//   Sonic v2, we must keep it backward compatible.
-impl_int_enum!(ObjectStoreFragmentDiscriminator(u8):
-    Default (DEFAULT) = 0,
-    Fragment (FRAGMENT) = 1,
-);
-
 // MARK: - Repository
 
 #[derive(Debug)]
@@ -165,11 +145,16 @@ impl<'a> ObjectRepository<'a> {
         oid: GenericOid,
         fragment_oid: Option<GenericOid>,
         text: impl AsRef<[u8]>,
+        metadata: FragmentMetadata,
         batch: &mut rocksdb::WriteBatch,
     ) {
-        let store_key = keys::object_key(&self.bucket, oid, fragment_oid);
+        use zerocopy::IntoBytes as _;
 
-        batch.put(&store_key, text);
+        batch.put(keys::object_data_key(&self.bucket, oid, fragment_oid), text);
+        batch.put(
+            keys::object_metadata_key(&self.bucket, oid, fragment_oid),
+            metadata.as_bytes(),
+        );
     }
 
     /// Appends text to an object.
@@ -181,11 +166,16 @@ impl<'a> ObjectRepository<'a> {
         oid: GenericOid,
         fragment_oid: Option<GenericOid>,
         text: impl AsRef<[u8]>,
+        metadata: FragmentMetadata,
         batch: &mut rocksdb::WriteBatch,
     ) {
-        let store_key = keys::object_key(&self.bucket, oid, fragment_oid);
+        use zerocopy::IntoBytes as _;
 
-        batch.merge(&store_key, text);
+        batch.merge(keys::object_data_key(&self.bucket, oid, fragment_oid), text);
+        batch.put(
+            keys::object_metadata_key(&self.bucket, oid, fragment_oid),
+            metadata.as_bytes(),
+        );
     }
 
     pub fn get_object_original(
@@ -193,17 +183,141 @@ impl<'a> ObjectRepository<'a> {
         oid: GenericOid,
         fragment_oid: Option<GenericOid>,
     ) -> Result<Option<impl AsRef<[u8]> + use<'a>>, rocksdb::Error> {
-        let store_key: Vec<u8> = keys::object_key(&self.bucket, oid, fragment_oid);
+        let store_key: Vec<u8> = keys::object_data_key(&self.bucket, oid, fragment_oid);
 
         self.store.database().get_pinned(&store_key)
     }
 }
 
-mod keys {
+// MARK: - Metadata
+
+#[derive(zerocopy::FromBytes, zerocopy::Immutable, zerocopy::KnownLayout)]
+#[derive(zerocopy::IntoBytes)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct LangCode([u8; 3]);
+
+impl LangCode {
+    pub fn as_str(&self) -> &str {
+        // SAFETY: ASCII by construction.
+        std::str::from_utf8(&self.0).unwrap()
+    }
+
+    pub fn parse(bytes: [u8; 3]) -> Option<Self> {
+        if bytes.iter().all(u8::is_ascii_lowercase) {
+            Some(Self(bytes))
+        } else {
+            None
+        }
+    }
+
+    pub fn to_lang(&self) -> Option<whatlang::Lang> {
+        whatlang::Lang::from_code(self.as_str())
+    }
+}
+
+impl From<whatlang::Lang> for LangCode {
+    fn from(lang: whatlang::Lang) -> Self {
+        let bytes = (lang.code().as_bytes())
+            .try_into()
+            .expect("ISO 639-3 codes are always 3 bytes");
+
+        Self(bytes)
+    }
+}
+
+/// Equivalent of `Option<LangCode>` which interfaces with `zerocopy`.
+#[derive(zerocopy::FromBytes, zerocopy::Immutable, zerocopy::KnownLayout)]
+#[derive(zerocopy::IntoBytes)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct OptionalLangCode([u8; 3]);
+
+impl OptionalLangCode {
+    pub const NONE: Self = Self([0; 3]);
+
+    #[inline]
+    pub const fn some(code: LangCode) -> Self {
+        Self(code.0)
+    }
+
+    pub fn get(&self) -> Option<&LangCode> {
+        if self.0 == [0; 3] {
+            None
+        } else {
+            // SAFETY: LangCode has the same representation.
+            Some(unsafe { &*(self.0.as_ptr() as *const LangCode) })
+        }
+    }
+}
+
+impl Default for OptionalLangCode {
+    #[inline]
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
+#[derive(zerocopy::FromBytes, zerocopy::Immutable, zerocopy::KnownLayout)]
+#[derive(zerocopy::IntoBytes)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[repr(C, packed)]
+pub struct FragmentMetadata {
+    lang: OptionalLangCode,
+}
+
+impl FragmentMetadata {
+    pub fn new(lang: Option<whatlang::Lang>) -> Self {
+        let lang_opt = lang
+            .map(LangCode::from)
+            .map_or(OptionalLangCode::NONE, OptionalLangCode::some);
+
+        Self { lang: lang_opt }
+    }
+
+    pub fn lang(&self) -> Option<whatlang::Lang> {
+        self.lang.get().and_then(LangCode::to_lang)
+    }
+}
+
+pub(crate) mod keys {
     use crate::store::{Bucket, GenericOid, ITEM_PART_MAX_LEN_ERROR};
 
-    use super::ObjectStoreFragmentDiscriminator as FragmentDiscriminator;
-    use super::ObjectStoreKeyDiscriminator as D;
+    #[allow(dead_code)]
+    pub(super) mod discriminators {
+        pub(crate) mod bucket {
+            // WARN: Don’t change values here, it would break the index! Only add new cases.
+            // NOTE: There’s only one case for now, but it’s there to future-proof the
+            //   Object store index structure. It’s considered the source of truth in
+            //   Sonic v2, we must keep it backward compatible.
+            crate::util::impl_int_enum!(pub(crate) ObjectStoreBucketDiscriminator(pub(crate) u8):
+                Object (OBJECT) = 0,
+            );
+        }
+
+        pub(crate) mod object {
+            // WARN: Don’t change values here, it would break the index! Only add new cases.
+            // NOTE: There’s only one case for now, but it’s there to future-proof the
+            //   Object store index structure. It’s considered the source of truth in
+            //   Sonic v2, we must keep it backward compatible.
+            crate::util::impl_int_enum!(pub(crate) ObjectStoreObjectDiscriminator(pub(crate) u8):
+                Data (DATA) = 0,
+                Metadata (METADATA) = 1,
+                Fragment (FRAGMENT) = 2,
+            );
+        }
+
+        pub(crate) mod fragment {
+            // WARN: Don’t change values here, it would break the index! Only add new cases.
+            // NOTE: There’s only one case for now, but it’s there to future-proof the
+            //   Object store index structure. It’s considered the source of truth in
+            //   Sonic v2, we must keep it backward compatible.
+            crate::util::impl_int_enum!(pub(crate) ObjectStoreFragmentDiscriminator(pub(crate) u8):
+                Data (DATA) = 0,
+                Metadata (METADATA) = 1,
+            );
+        }
+    }
 
     pub(super) fn prefix_range(bucket: &Bucket) -> std::ops::Range<Vec<u8>> {
         let bucket_bytes = bucket.as_bytes();
@@ -219,36 +333,61 @@ mod keys {
         start..end
     }
 
-    pub(super) fn object_key(
-        bucket: &Bucket,
-        oid: GenericOid,
-        fragment_oid: Option<GenericOid>,
-    ) -> Vec<u8> {
-        let capacity = bucket.len() + oid.len() + 4 + fragment_oid.map_or(0, |id| id.len() + 1);
+    fn object_key(bucket: &Bucket, oid: GenericOid, fragment_oid: Option<GenericOid>) -> Vec<u8> {
+        let capacity = bucket.len() + oid.len() + 4 + fragment_oid.map_or(0, |id| id.len() + 2);
         let mut key = Vec::with_capacity(capacity);
 
         let bucket_bytes = bucket.as_bytes();
         key.push(u8::try_from(bucket_bytes.len()).expect(ITEM_PART_MAX_LEN_ERROR));
         key.extend_from_slice(bucket_bytes);
 
-        key.push(D::Object as u8);
+        key.push(discriminators::bucket::OBJECT);
 
         let oid_bytes = oid.as_bytes();
         key.push(u8::try_from(oid_bytes.len()).expect(ITEM_PART_MAX_LEN_ERROR));
         key.extend_from_slice(oid_bytes);
 
-        match fragment_oid {
-            None => key.push(FragmentDiscriminator::Default as u8),
-            Some(fragment) => {
-                key.push(FragmentDiscriminator::Fragment as u8);
+        if let Some(fragment) = fragment_oid {
+            key.push(discriminators::object::FRAGMENT);
 
-                let fragment_bytes = fragment.as_bytes();
-                key.push(u8::try_from(fragment_bytes.len()).expect(ITEM_PART_MAX_LEN_ERROR));
-                key.extend_from_slice(fragment_bytes);
-            }
+            let fragment_bytes = fragment.as_bytes();
+            key.push(u8::try_from(fragment_bytes.len()).expect(ITEM_PART_MAX_LEN_ERROR));
+            key.extend_from_slice(fragment_bytes);
         }
 
-        debug_assert_eq!(key.len(), capacity);
+        debug_assert!(key.len() <= capacity, "{} > {capacity}", key.len());
+
+        key
+    }
+
+    pub(super) fn object_data_key(
+        bucket: &Bucket,
+        oid: GenericOid,
+        fragment_oid: Option<GenericOid>,
+    ) -> Vec<u8> {
+        let mut key = object_key(bucket, oid, fragment_oid);
+
+        if fragment_oid.is_some() {
+            key.push(discriminators::fragment::DATA);
+        } else {
+            key.push(discriminators::object::DATA);
+        }
+
+        key
+    }
+
+    pub(super) fn object_metadata_key(
+        bucket: &Bucket,
+        oid: GenericOid,
+        fragment_oid: Option<GenericOid>,
+    ) -> Vec<u8> {
+        let mut key = object_key(bucket, oid, fragment_oid);
+
+        if fragment_oid.is_some() {
+            key.push(discriminators::fragment::METADATA);
+        } else {
+            key.push(discriminators::object::METADATA);
+        }
 
         key
     }

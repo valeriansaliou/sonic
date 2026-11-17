@@ -13,6 +13,7 @@ use whatlang::Lang;
 
 use crate::lexer::preprocessor::Preprocessor;
 use crate::store::kv::encoding::ToKvKeyPart;
+use crate::store::object::FragmentMetadata;
 use crate::store::rocksdb::WriteOptions;
 use crate::store::{Bucket, GenericOid, StoreItemPart, StoreTermHash};
 use crate::{Attachable as _, Context as _, fields};
@@ -136,11 +137,13 @@ impl super::Executor {
 
             let mut batch = WriteBatch::default();
 
+            let meta = FragmentMetadata::new(lang);
+
             // Store original text
             if assume_new {
-                object_repo.put_object_original(object_oid, fragment_oid, text, &mut batch);
+                object_repo.put_object_original(object_oid, fragment_oid, text, meta, &mut batch);
             } else {
-                object_repo.push_object_original(object_oid, fragment_oid, text, &mut batch);
+                object_repo.push_object_original(object_oid, fragment_oid, text, meta, &mut batch);
             }
 
             object_repo.write(batch)?;

@@ -70,10 +70,10 @@ pub(crate) use impl_transparent_wrapper_utils;
 
 macro_rules! impl_int_enum {
     (
-        $vis:vis $t:ident($repr:ty):
+        $vis:vis $t:ident($const_vis:vis $repr:ty):
         $($case:ident ($const:ident) = $value:expr),+ $(,)?
     ) => {
-        $(const $const: $repr = $value;)+
+        $($const_vis const $const: $repr = $value;)+
 
         #[repr($repr)]
         $vis enum $t {
