@@ -37,6 +37,19 @@ macro_rules! declare_store_keys {
                 $(pub $field: $(&$field_ref_lt)? $field_type$(<$field_lt>)?,)+
             }
 
+            impl<$lt$(, $assoc_ty)?> ToKvStoreKey for $case<$lt$(, $assoc_ty)?>
+            $(where $assoc_ty: $assoc_ty_trait)?
+            {
+                #[inline]
+                fn to_bytes(&self) -> Vec<u8> {
+                    #[allow(unused_variables)]
+                    let Self { bucket, $($field),+ } = self;
+                    let route = $route;
+
+                    KvStoreKey::make(Self::disciminator(), bucket, route.as_ref()).0
+                }
+            }
+
             impl<$lt$(, $assoc_ty)?> TypedKvStoreKey for $case<$lt$(, $assoc_ty)?>
             $(where $assoc_ty: $assoc_ty_trait)?
             {
@@ -45,15 +58,6 @@ macro_rules! declare_store_keys {
                 #[inline]
                 fn disciminator() -> KvStoreKeyDiscriminator {
                     D::$case
-                }
-
-                #[inline]
-                fn to_bytes(&self) -> Vec<u8> {
-                    #[allow(unused_variables)]
-                    let Self { bucket, $($field),+ } = self;
-                    let route = $route;
-
-                    KvStoreKey::make(Self::disciminator(), bucket, route.as_ref()).0
                 }
             }
 
@@ -224,12 +228,16 @@ pub mod object_meta {
     );
 }
 
-pub(super) trait TypedKvStoreKey: std::fmt::Display {
+/// Logically close to [`TypedKvStoreKey`], but broader visibility without
+/// forcing type leaks.
+pub(crate) trait ToKvStoreKey: std::fmt::Display {
+    fn to_bytes(&self) -> Vec<u8>;
+}
+
+pub(super) trait TypedKvStoreKey: ToKvStoreKey {
     type Value<'db>;
 
     fn disciminator() -> KvStoreKeyDiscriminator;
-
-    fn to_bytes(&self) -> Vec<u8>;
 }
 
 pub trait TypedBucketMetaKey: std::fmt::Display + Copy {

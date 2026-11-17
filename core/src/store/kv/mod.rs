@@ -26,6 +26,7 @@ use zerocopy::IntoBytes;
 
 use crate::Context as _;
 use crate::store::generic::*;
+use crate::store::kv::keys::ToKvStoreKey as _;
 use crate::store::kv::merge::TF_TOMBSTONE;
 pub use crate::store::rocksdb::pool::{GenericKvStorePool, KvStoreId};
 use crate::store::rocksdb::{
