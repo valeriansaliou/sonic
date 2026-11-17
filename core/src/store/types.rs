@@ -98,6 +98,11 @@ impl<'a> GenericOid<'a> {
     pub(crate) fn from_str(part: &'a str) -> Result<Self, crate::LeveledError> {
         StoreItemPart::from_str(part).map(Self)
     }
+
+    #[inline]
+    pub(crate) unsafe fn from_str_unchecked(part: &'a str) -> Self {
+        Self(StoreItemPart(part))
+    }
 }
 
 pub type GenericOidOwned = String;
@@ -128,6 +133,13 @@ impl<'a> From<Bucket<'a>> for BucketOwned {
 impl<'a> From<&'a BucketOwned> for Bucket<'a> {
     fn from(value: &'a BucketOwned) -> Self {
         Self(StoreItemPart(value.0.as_str()))
+    }
+}
+
+impl<'a> Bucket<'a> {
+    #[inline]
+    pub(crate) unsafe fn from_str_unchecked(part: &'a str) -> Self {
+        Self(StoreItemPart(part))
     }
 }
 
@@ -379,8 +391,13 @@ pub struct IidIncr(pub(super) GenericIid);
 
 impl IidIncr {
     #[inline]
-    pub(super) const fn increment(&mut self) {
+    pub(crate) const fn increment(&mut self) {
         self.0.0 = RawIid::new(self.0.0.get().saturating_add(1));
+    }
+
+    #[inline]
+    pub(crate) const fn into_inner(self) -> GenericIid {
+        self.0
     }
 }
 

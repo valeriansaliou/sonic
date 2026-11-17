@@ -8,6 +8,8 @@
 use rocksdb::DBPinnableSlice;
 use zerocopy::{FromBytes, Immutable};
 
+use crate::Context as _;
+
 #[allow(dead_code)]
 #[derive(Clone, Copy)]
 pub(crate) enum Direction {
@@ -120,3 +122,90 @@ where
 }
 
 impl<T> ExactSizeIterator for RocksDbPinnableSliceIter<'_, T> where T: FromBytes + Immutable + Copy {}
+
+// MARK: - Key prefix iterator
+
+pub(crate) struct RocksDbKeyPrefixIter<'a, F> {
+    iter: rocksdb::DBRawIterator<'a>,
+    extract_prefix: F,
+    started: bool,
+    next_seek: Option<Vec<u8>>,
+    done: bool,
+}
+
+impl<'a, F> RocksDbKeyPrefixIter<'a, F>
+where
+    F: for<'k> Fn(&'k [u8]) -> &'k [u8],
+{
+    /// `extract_prefix` must return a prefix (sub-slice starting at `0`) of its input.
+    pub(crate) fn new(
+        db: &'a rocksdb::DB,
+        range: rocksdb::PrefixRange<Vec<u8>>,
+        extract_prefix: F,
+    ) -> Self {
+        let mut readopts = rocksdb::ReadOptions::default();
+        readopts.fill_cache(false);
+        // Required: arbitrary seeks must not be affected by any
+        // configured prefix extractor / prefix bloom filters.
+        readopts.set_total_order_seek(true);
+
+        readopts.set_iterate_range(range);
+
+        Self {
+            iter: db.raw_iterator_opt(readopts),
+            extract_prefix,
+            started: false,
+            next_seek: None,
+            done: false,
+        }
+    }
+}
+
+impl<'a, F> Iterator for RocksDbKeyPrefixIter<'a, F>
+where
+    F: for<'k> Fn(&'k [u8]) -> &'k [u8],
+{
+    type Item = Result<Vec<u8>, crate::Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+
+        if !self.started {
+            self.started = true;
+            self.iter.seek_to_first();
+        } else if let Some(target) = self.next_seek.take() {
+            // Jump over every remaining key of the last prefix.
+            self.iter.seek(&target);
+        } else {
+            // Last prefix had no successor (e.g. all 0xFF): nothing can follow.
+            // Note that this cannot happen in practice.
+            self.done = true;
+            return None;
+        }
+
+        match self.iter.key() {
+            Some(key) => {
+                let prefix = (self.extract_prefix)(key);
+
+                // Soundness check.
+                debug_assert!(key.starts_with(&prefix));
+
+                self.next_seek = crate::util::key_successor(&prefix);
+
+                Some(Ok(prefix.to_vec()))
+            }
+            None => {
+                self.done = true;
+
+                match self.iter.status() {
+                    // End of DB.
+                    Ok(()) => None,
+                    // Internal error.
+                    Err(error) => Some(Err(error).context("Failed iterating RocksDB keys")),
+                }
+            }
+        }
+    }
+}

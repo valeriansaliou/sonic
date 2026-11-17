@@ -90,32 +90,32 @@ macro_rules! declare_store_keys {
 
 // WARN: Don’t change values here, it would break the index! Only add new cases.
 declare_store_keys!(pub(super) KvStoreKeyDiscriminator(u8):
-    [META_TO_VALUE = 0]
+    [META_TO_VALUE = 110]
     BucketMetaToValue<'a, SubKey: TypedBucketMetaKey> { meta: SubKey },
     Value = SubKey::Value<'db>,
     route("{}", SubKey::disciminator()) = { SubKey::disciminator().to_kv_key_part() },
 
-    [TERM_TO_IIDS = 1]
+    [TERM_TO_IIDS = 80]
     TermToIids<'a> { term_hash: &'a StoreTermHash },
     Value = TermToIidsIter<'db>,
     route("{term_hash}") = { term_hash.to_kv_key_part() },
 
-    [OID_TO_IID = 2]
+    [OID_TO_IID = 10]
     OidToIid<'a> { oid: GenericOid<'a> },
     Value = GenericIid,
     route("{oid:?}") = { oid.to_kv_key_part() },
 
-    [IID_TO_OID = 3]
+    [IID_TO_OID = 30]
     IidToOid<'a> { iid: GenericIid },
     Value = GenericOidOwned,
     route("{iid}") = { iid.to_kv_key_part() },
 
-    [IID_TO_TERMS = 4]
+    [IID_TO_TERMS = 35]
     IidToTerms<'a> { iid: GenericIid },
     Value = IidToTermsIter<'a>,
     route("{iid}") = { iid.to_kv_key_part() },
 
-    [OBJECT_META_TO_VALUE = 5]
+    [OBJECT_META_TO_VALUE = 60]
     ObjectMetaToValue<'a, SubKey: TypedObjectMetaKey> { object_iid: GenericIid, meta: SubKey },
     Value = SubKey::Value<'db>,
     route("{object_iid}:{}", SubKey::disciminator()) = {
@@ -130,7 +130,7 @@ declare_store_keys!(pub(super) KvStoreKeyDiscriminator(u8):
         res
     },
 
-    [TERM_TO_FRAGMENT_IIDS = 6]
+    [TERM_TO_FRAGMENT_IIDS = 81]
     TermToFragmentIids<'a> { object_iid: GenericIid, term_hash: &'a StoreTermHash },
     Value = TermToIidsIter<'db>,
     route("{object_iid}:{term_hash}") = {
@@ -145,7 +145,7 @@ declare_store_keys!(pub(super) KvStoreKeyDiscriminator(u8):
         res
     },
 
-    [FRAGMENT_OID_TO_IID = 7]
+    [FRAGMENT_OID_TO_IID = 15]
     FragmentOidToIid<'a> { object_oid: GenericOid<'a>, fragment_oid: GenericOid<'a> },
     Value = GenericIid,
     route("{object_oid:?}:{fragment_oid:?}") = {
@@ -160,7 +160,7 @@ declare_store_keys!(pub(super) KvStoreKeyDiscriminator(u8):
         res
     },
 
-    [FRAGMENT_IID_TO_OID = 8]
+    [FRAGMENT_IID_TO_OID = 40]
     FragmentIidToOid<'a> { object_iid: GenericIid, fragment_iid: GenericIid },
     Value = GenericOidOwned,
     route("{object_iid}:{fragment_iid}") = {
@@ -389,7 +389,7 @@ mod tests {
     fn it_keys_meta_to_value() {
         assert_eq!(
             BucketMetaToValue { bucket: "b:1".into(), meta: bucket_meta::IidIncr }.to_bytes(),
-            [3, b'b', b':', b'1', 0, 0, 0, 0, 0]
+            [3, b'b', b':', b'1', 110, 0, 0, 0, 0]
         );
     }
 
@@ -397,11 +397,11 @@ mod tests {
     fn it_keys_term_to_iids() {
         assert_eq!(
             TermToIids { bucket: "b:2".into(), term_hash: &772137347u32.into() }.to_bytes(),
-            [3, b'b', b':', b'2', 1, 131, 225, 5, 46]
+            [3, b'b', b':', b'2', 80, 131, 225, 5, 46]
         );
         assert_eq!(
             TermToIids { bucket: "b:2".into(), term_hash: &3582484684u32.into() }.to_bytes(),
-            [3, b'b', b':', b'2', 1, 204, 96, 136, 213]
+            [3, b'b', b':', b'2', 80, 204, 96, 136, 213]
         );
     }
 
@@ -409,7 +409,7 @@ mod tests {
     fn it_keys_oid_to_iid() {
         assert_eq!(
             OidToIid { bucket: "b:3".into(), oid: "conv:6501e83a".into() }.to_bytes(),
-            [3, b'b', b':', b'3', 2, 13, b'c', b'o', b'n', b'v', b':', b'6', b'5', b'0', b'1', b'e', b'8', b'3', b'a']
+            [3, b'b', b':', b'3', 10, 13, b'c', b'o', b'n', b'v', b':', b'6', b'5', b'0', b'1', b'e', b'8', b'3', b'a']
         );
     }
 
@@ -417,7 +417,7 @@ mod tests {
     fn it_keys_iid_to_oid() {
         assert_eq!(
             IidToOid { bucket: "b:4".into(), iid: 10292198.into() }.to_bytes(),
-            [3, b'b', b':', b'4', 3, 0, 0, 0, 0, 0, 157, 11, 230]
+            [3, b'b', b':', b'4', 30, 0, 0, 0, 0, 0, 157, 11, 230]
         );
     }
 
@@ -433,11 +433,11 @@ mod tests {
     fn it_keys_iid_to_terms() {
         assert_eq!(
             IidToTerms { bucket: "b:5".into(), iid: 1.into() }.to_bytes(),
-            [3, b'b', b':', b'5', 4, 0, 0, 0, 0, 0, 0, 0, 1]
+            [3, b'b', b':', b'5', 35, 0, 0, 0, 0, 0, 0, 0, 1]
         );
         assert_eq!(
             IidToTerms { bucket: "b:5".into(), iid: 20.into() }.to_bytes(),
-            [3, b'b', b':', b'5', 4, 0, 0, 0, 0, 0, 0, 0, 20]
+            [3, b'b', b':', b'5', 35, 0, 0, 0, 0, 0, 0, 0, 20]
         );
     }
 

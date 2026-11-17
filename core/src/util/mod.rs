@@ -115,3 +115,29 @@ pub(crate) fn u32_to_usize(value: u32) -> usize {
 
     value as usize
 }
+
+/// Smallest byte string greater than every string starting with `prefix`.
+///
+/// Returns `None` if there is none (empty prefix, or all `0xFF` bytes).
+pub(crate) fn key_successor(key: &[u8]) -> Option<Vec<u8>> {
+    // Note that in practice this cannot return `None`, as `StoreItemPart`s
+    // must be valid ASCII (max `0x7F`).
+    let pivot_idx = key.iter().rposition(|&b| b != u8::MAX)?;
+
+    let mut successor = key[..=pivot_idx].to_vec();
+
+    // Soundness check.
+    debug_assert!(successor[pivot_idx] < u8::MAX);
+
+    // SAFETY: Cannot overflow as `s[end] < u8::MAX` (proven by `rposition`).
+    successor[pivot_idx] += 1;
+
+    Some(successor)
+}
+
+// /// Byte string range containing all values starting with `prefix`.
+// ///
+// /// Returns `None` if `prefix` has no successor (empty, or all `0xFF` bytes).
+// pub(crate) fn key_range(prefix: Vec<u8>) -> Option<std::ops::Range<Vec<u8>>> {
+//     key_successor(&prefix).map(|end| prefix..end)
+// }

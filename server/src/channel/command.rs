@@ -1390,6 +1390,44 @@ impl ChannelCommandControl {
         }
     }
 
+    #[cfg(feature = "experimental-api")]
+    pub fn dispatch_reindex(rest: &str, ctx: &ChannelMessageModeControl) -> ChannelResult {
+        const FORMAT: &str = "REINDEX[ <collection>[ <bucket>[ <object>[ <fragment>]?]?]?]?";
+
+        tracing::trace!("dispatching reindex command");
+
+        let mut parts = rest.split_ascii_whitespace();
+
+        let res = if let Some(collection) = parts.next() {
+            let collection = StoreItemBuilder::from_depth_1(collection)
+                .map_err(|error| ChannelCommandError::InvalidArgument(format!("{error:?}")))?;
+
+            if let Some(_bucket) = parts.next() {
+                if let Some(_object) = parts.next() {
+                    if let Some(_fragment) = parts.next() {
+                        todo!();
+                    } else {
+                        return Err(ChannelCommandError::InvalidFormat(FORMAT));
+                    }
+                } else {
+                    todo!()
+                }
+            } else {
+                ctx.executor.reindexc(collection)
+            }
+        } else {
+            ctx.executor.reindex()
+        };
+
+        match res {
+            Ok(n) => Ok(vec![ChannelCommandResponse::Result(n.to_string())]),
+            Err(error) => {
+                sonic::log!(error);
+                Err(ChannelCommandError::InternalError)
+            }
+        }
+    }
+
     pub fn dispatch_help(rest: &str, _ctx: &ChannelMessageModeControl) -> ChannelResult {
         ChannelCommandBase::generic_dispatch_help(rest, &*MANUAL_MODE_CONTROL)
     }

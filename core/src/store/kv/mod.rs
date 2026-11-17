@@ -275,6 +275,13 @@ impl GenericRocksDbStore for KvStore {
     }
 }
 
+impl KvStore {
+    #[inline]
+    pub(crate) fn database_opts(&self) -> &rocksdb::Options {
+        &self.database.opts
+    }
+}
+
 impl Drop for KvStore {
     fn drop(&mut self) {
         // Flush to disk, to ensure no data is ever lost.

@@ -24,6 +24,7 @@ mod flusho;
 mod list;
 mod push;
 mod query;
+mod reindex;
 mod suggest;
 
 use crate::Context as _;

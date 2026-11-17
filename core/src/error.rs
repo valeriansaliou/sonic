@@ -372,12 +372,12 @@ macro_rules! fields {
     };
 }
 
-// macro_rules! error {
-//     ($($tt:tt)+) => {
-//         crate::LeveledError::new(tracing::Level::ERROR, anyhow::anyhow!($($tt)+))
-//     };
-// }
-// pub(crate) use error;
+macro_rules! error {
+    ($($tt:tt)+) => {
+        crate::LeveledError::new(tracing::Level::ERROR, anyhow::anyhow!($($tt)+))
+    };
+}
+pub(crate) use error;
 
 macro_rules! warning {
     ($($tt:tt)+) => {

@@ -251,6 +251,7 @@ impl<'this> ChannelMessageMode for ChannelMessageModeControl<'this> {
             "INFO" => ChannelCommandControl::dispatch_info,
             #[cfg(feature = "experimental-api")] "INFO_RESET" => ChannelCommandControl::dispatch_info_reset,
             #[cfg(feature = "experimental-api")] "CONFIG" => ChannelCommandControl::dispatch_config,
+            #[cfg(feature = "experimental-api")] "REINDEX" => ChannelCommandControl::dispatch_reindex,
             "HELP" => ChannelCommandControl::dispatch_help,
         })
     }

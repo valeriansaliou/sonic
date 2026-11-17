@@ -12,6 +12,7 @@ use std::time::Instant;
 use crate::Leveled;
 use crate::store::generic::*;
 pub use crate::store::rocksdb::pool::{GenericKvStorePool, KvStoreId};
+use crate::store::rocksdb::util::RocksDbKeyPrefixIter;
 use crate::store::rocksdb::{
     GenericRocksDbStore, GenericRocksDbStorePub, RocksDbHandle, RocksDbWriteOptionsBuilder,
 };
@@ -117,6 +118,79 @@ impl Drop for ObjectStore {
     }
 }
 
+impl ObjectStore {
+    pub fn bucket_prefixes(&self) -> impl Iterator<Item = Result<Vec<u8>, crate::Error>> {
+        RocksDbKeyPrefixIter::new(
+            &self.database.conn,
+            rocksdb::PrefixRange(vec![]),
+            keys::extract_bucket_prefix,
+        )
+    }
+
+    pub fn object_prefixes(
+        &self,
+        bucket_prefix: Vec<u8>,
+    ) -> impl Iterator<Item = Result<Vec<u8>, crate::Error>> {
+        let bucket_prefix_len = bucket_prefix.len();
+
+        let mut object_range_prefix = bucket_prefix;
+        object_range_prefix.push(keys::discriminators::bucket::OBJECT);
+
+        RocksDbKeyPrefixIter::new(
+            &self.database.conn,
+            rocksdb::PrefixRange(object_range_prefix),
+            move |key| keys::extract_object_prefix(key, bucket_prefix_len),
+        )
+    }
+
+    pub fn fragment_prefixes(
+        &self,
+        object_prefix: Vec<u8>,
+    ) -> impl Iterator<Item = Result<Vec<u8>, crate::Error>> {
+        let object_prefix_len = object_prefix.len();
+
+        let mut fragment_range_prefix = object_prefix;
+        fragment_range_prefix.push(keys::discriminators::object::FRAGMENT);
+
+        RocksDbKeyPrefixIter::new(
+            &self.database.conn,
+            rocksdb::PrefixRange(fragment_range_prefix),
+            move |key| keys::extract_fragment_prefix(key, object_prefix_len),
+        )
+    }
+
+    pub fn get_object_data<'a>(
+        &'a self,
+        object_prefix: &[u8],
+    ) -> Result<Option<impl AsRef<[u8]> + use<'a>>, rocksdb::Error> {
+        let mut key = Vec::with_capacity(object_prefix.len() + 1);
+        key.extend_from_slice(object_prefix);
+        key.push(keys::discriminators::object::DATA);
+
+        self.database().get_pinned(key)
+    }
+
+    pub fn get_object_metadata(
+        &self,
+        object_prefix: &[u8],
+    ) -> Result<Option<FragmentMetadata>, crate::Error> {
+        use zerocopy::FromBytes as _;
+
+        let mut key = Vec::with_capacity(object_prefix.len() + 1);
+        key.extend_from_slice(object_prefix);
+        key.push(keys::discriminators::object::METADATA);
+
+        let Some(bytes) = self.database().get(key)? else {
+            return Ok(None);
+        };
+
+        match FragmentMetadata::read_from_bytes(&bytes) {
+            Ok(meta) => Ok(Some(meta)),
+            Err(error) => Err(crate::error::error!(error.to_string()).into()),
+        }
+    }
+}
+
 // MARK: - Repository
 
 #[derive(Debug)]
@@ -179,6 +253,16 @@ impl<'a> ObjectRepository<'a> {
     }
 
     pub fn get_object_original(
+        &self,
+        oid: GenericOid,
+        fragment_oid: Option<GenericOid>,
+    ) -> Result<Option<impl AsRef<[u8]> + use<'a>>, rocksdb::Error> {
+        let store_key: Vec<u8> = keys::object_data_key(&self.bucket, oid, fragment_oid);
+
+        self.store.database().get_pinned(&store_key)
+    }
+
+    pub fn get_object_metadata(
         &self,
         oid: GenericOid,
         fragment_oid: Option<GenericOid>,
@@ -390,6 +474,81 @@ pub(crate) mod keys {
         }
 
         key
+    }
+
+    /// Given `[3, f, o, o, OBJECT, 3, b, a, r, FRAGMENT, 3, b, a, z, DATA]`,
+    /// extracts `[3, f, o, o]`.
+    pub(super) fn extract_bucket_prefix(key: &[u8]) -> &[u8] {
+        let bucket_len = usize::from(key[0]);
+
+        // Soundness check.
+        const _: () = assert!(size_of::<usize>() > size_of::<u8>());
+
+        // SAFETY: `bucket_len` fits in a `u8` so `+1` cannot overflow as a `usize`.
+        &key[..(bucket_len + 1)]
+    }
+
+    /// Given `[3, f, o, o, OBJECT, 3, b, a, r, FRAGMENT, 3, b, a, z, DATA]`,
+    /// extracts `[f, o, o]`.
+    pub(crate) fn extract_bucket(key: &[u8]) -> Bucket<'_> {
+        let bucket_len = usize::from(key[0]);
+
+        let bucket_bytes = &key[1..][..bucket_len];
+
+        let bucket_str =
+            str::from_utf8(bucket_bytes).expect("Key parts are valid UTF-8 per construction");
+
+        // SAFETY: Conditions already checked before writing to the DB, and some
+        //   of them already enforced by construction (e.g. max length).
+        unsafe { Bucket::from_str_unchecked(bucket_str) }
+    }
+
+    /// Given `[3, f, o, o, OBJECT, 3, b, a, r, FRAGMENT, 3, b, a, z, DATA]`,
+    /// extracts `[3, f, o, o, OBJECT, 3, b, a, r]`.
+    pub(super) fn extract_object_prefix(key: &[u8], bucket_prefix_len: usize) -> &[u8] {
+        // Soundness check.
+        assert_eq!(key[bucket_prefix_len], discriminators::bucket::OBJECT);
+
+        let object_len = usize::from(key[bucket_prefix_len + 1]);
+
+        // Soundness check.
+        const _: () = assert!(size_of::<usize>() > size_of::<u8>());
+
+        // SAFETY: `object_len` fits in a `u8` so `+1` cannot overflow as a `usize`.
+        &key[..(bucket_prefix_len + 1 + object_len + 1)]
+    }
+
+    /// Given `[3, f, o, o, OBJECT, 3, b, a, r, FRAGMENT, 3, b, a, z, DATA]`,
+    /// extracts `[b, a, r]`.
+    pub(crate) fn extract_object_oid(key: &[u8], bucket_prefix_len: usize) -> GenericOid<'_> {
+        // Soundness check.
+        assert_eq!(key[bucket_prefix_len], discriminators::bucket::OBJECT);
+
+        let object_len = usize::from(key[bucket_prefix_len + 1]);
+
+        let oid_bytes = &key[(bucket_prefix_len + 2)..][..object_len];
+
+        let oid_str =
+            str::from_utf8(oid_bytes).expect("Key parts are valid UTF-8 per construction");
+
+        // SAFETY: Conditions already checked before writing to the DB, and some
+        //   of them already enforced by construction (e.g. max length).
+        unsafe { GenericOid::from_str_unchecked(oid_str) }
+    }
+
+    /// Given `[3, f, o, o, OBJECT, 3, b, a, r, FRAGMENT, 3, b, a, z, DATA]`,
+    /// extracts `[3, f, o, o, OBJECT, 3, b, a, r, FRAGMENT, 3, b, a, z]`.
+    pub(super) fn extract_fragment_prefix(key: &[u8], object_prefix_len: usize) -> &[u8] {
+        // Soundness check.
+        assert_eq!(key[object_prefix_len], discriminators::object::FRAGMENT);
+
+        let fragment_len = usize::from(key[object_prefix_len + 1]);
+
+        // Soundness check.
+        const _: () = assert!(size_of::<usize>() > size_of::<u8>());
+
+        // SAFETY: `fragment_len` fits in a `u8` so `+1` cannot overflow as a `usize`.
+        &key[..(object_prefix_len + 1 + fragment_len + 1)]
     }
 }
 

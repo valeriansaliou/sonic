@@ -260,6 +260,12 @@ macro_rules! exec {
         $executor.flusho(c, b, o).unwrap()
     }};
 
+    ($executor:ident -> REINDEX $collection:tt) => {{
+        $executor.log(format!("REINDEX {:?}", $collection));
+        let c = crate::common::collection_ref!($collection);
+        $executor.reindexc(c).unwrap()
+    }};
+
     (internal_ fragment_txt None) => { "" };
     (internal_ fragment_txt {Some($fragment:expr)}) => { format!(" {}", $fragment) };
 
