@@ -39,11 +39,6 @@ use self::encoding::*;
 use self::keys::TypedKvStoreKey;
 pub use self::merge::{AVERAGE_MERGE_RATIO, IidToTermsEntry, TermToIidsEntry};
 
-/// A column family for data which need fast access during Ingest too, not just
-/// Search. During a bulk ingestion, this column family is still flushed and
-/// compacted normally, for faster access.
-pub const READ_ON_PUSH_CF_NAME: &str = "read_on_push";
-
 /// A column family whose data is never compressed. It’s used to avoid wasting
 /// compute trying to compress IID-To-Terms for example, whose values consist
 /// exclusively of hashed data.
@@ -54,11 +49,7 @@ pub const INCOMPRESSIBLE_CF_NAME: &str = "incompressible";
 // TODO: Find a more appropriate value, this one was chosen for no particular reason.
 const IID_INCR_PER_OBJECT_CACHE_SIZE: NonZeroUsize = NonZeroUsize::new(1_000).unwrap();
 
-const CF_NAMES: &[&str] = &[
-    DEFAULT_CF_NAME,
-    READ_ON_PUSH_CF_NAME,
-    INCOMPRESSIBLE_CF_NAME,
-];
+const CF_NAMES: &[&str] = &[DEFAULT_CF_NAME, INCOMPRESSIBLE_CF_NAME];
 
 pub type KvStorePool = GenericKvStorePool<KvStore>;
 
@@ -190,18 +181,6 @@ impl GenericRocksDbStore for KvStore {
                     DEFAULT_CF_NAME => {
                         cf_options
                             .set_merge_operator_associative("kv_merge", merge::kv_merge_operator);
-                    }
-                    READ_ON_PUSH_CF_NAME => {
-                        cf_options
-                            .set_merge_operator_associative("kv_merge", merge::kv_merge_operator);
-
-                        // Never disable auto-compactions for this CF.
-                        cf_options.set_disable_auto_compactions(false);
-
-                        // Never delay flushes.
-                        cf_options.set_write_buffer_size(8 * 1024 * 1024);
-                        cf_options.set_min_write_buffer_number_to_merge(1);
-                        cf_options.set_max_write_buffer_number(8);
                     }
                     INCOMPRESSIBLE_CF_NAME => {
                         cf_options
@@ -438,11 +417,7 @@ impl<'db> KvRepositoryRead<'db> {
             oid,
         };
 
-        let cf_handle = (self.store.database())
-            .cf_handle(READ_ON_PUSH_CF_NAME)
-            .expect(CF_CREATED_ON_OPEN);
-
-        self.get_pinned(Some(cf_handle), &store_key)
+        self.get_pinned(None, &store_key)
     }
 
     #[inline]
@@ -543,11 +518,7 @@ impl<'db> KvRepositoryRead<'db> {
             fragment_oid,
         };
 
-        let cf_handle = (self.store.database())
-            .cf_handle(READ_ON_PUSH_CF_NAME)
-            .expect(CF_CREATED_ON_OPEN);
-
-        self.get_pinned(Some(cf_handle), &store_key)
+        self.get_pinned(None, &store_key)
     }
 
     #[inline]
@@ -641,10 +612,6 @@ impl<'db> KvRepositoryReadWrite<'db> {
             meta: keys::bucket_meta::IidIncr,
         };
 
-        let cf_handle = (self.store.database())
-            .cf_handle(READ_ON_PUSH_CF_NAME)
-            .expect(CF_CREATED_ON_OPEN);
-
         let mut cache_guard = self.0.store.iid_incr_per_bucket.write().unwrap();
 
         let cache_key = self.bucket.to_kv_key_part();
@@ -658,7 +625,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
             }
             hashbrown::hash_map::Entry::Vacant(entry) => {
                 // Read from database (`cache_guard` ensures no race condition).
-                let iid_incr = match self.get_pinned(Some(cf_handle), &store_key)? {
+                let iid_incr = match self.get_pinned(None, &store_key)? {
                     Some(mut iid_incr) => {
                         iid_incr.increment();
                         iid_incr
@@ -688,7 +655,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
         // NOTE: If the `WriteBatch` doesn’t get written, we’ll have wasted one IID.
         //   We can’t really do otherwise without blocking locks for a long time.
         //   `Iid::MAX` should never get reached so it’s an acceptable trade-off.
-        self.merge(Some(cf_handle), &store_key, iid_incr.as_bytes(), batch);
+        self.merge(None, &store_key, iid_incr.as_bytes(), batch);
 
         Ok(iid_incr.0)
     }
@@ -762,11 +729,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
             oid,
         };
 
-        let cf_handle = (self.store.database())
-            .cf_handle(READ_ON_PUSH_CF_NAME)
-            .expect(CF_CREATED_ON_OPEN);
-
-        self.put(Some(cf_handle), &store_key, &iid, batch)
+        self.put(None, &store_key, &iid, batch)
     }
 
     pub fn delete_oid_to_iid(&self, batch: &mut WriteBatch, oid: GenericOid) {
@@ -775,11 +738,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
             oid,
         };
 
-        let cf_handle = (self.store.database())
-            .cf_handle(READ_ON_PUSH_CF_NAME)
-            .expect(CF_CREATED_ON_OPEN);
-
-        self.delete(Some(cf_handle), &store_key, batch)
+        self.delete(None, &store_key, batch)
     }
 
     pub fn set_iid_to_oid(&self, batch: &mut WriteBatch, iid: GenericIid, oid: GenericOid) {
@@ -886,10 +845,6 @@ impl<'db> KvRepositoryReadWrite<'db> {
             meta: keys::object_meta::IidIncr,
         };
 
-        let cf_handle = (self.store.database())
-            .cf_handle(READ_ON_PUSH_CF_NAME)
-            .expect(CF_CREATED_ON_OPEN);
-
         let mut cache_guard = self.0.store.iid_incr_per_object.write().unwrap();
 
         let cache_key = (self.bucket.to_kv_key_part(), object_iid);
@@ -901,7 +856,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
             }
             None => {
                 // Read from database (`cache_guard` ensures no race condition).
-                let iid_incr = match self.get_pinned(Some(cf_handle), &store_key)? {
+                let iid_incr = match self.get_pinned(None, &store_key)? {
                     Some(mut iid_incr) => {
                         iid_incr.increment();
                         iid_incr
@@ -924,7 +879,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
         // NOTE: If the `WriteBatch` doesn’t get written, we’ll have wasted one IID.
         //   We can’t really do otherwise without blocking locks for a long time.
         //   `Iid::MAX` should never get reached so it’s an acceptable trade-off.
-        self.merge(Some(cf_handle), &store_key, iid_incr.as_bytes(), batch);
+        self.merge(None, &store_key, iid_incr.as_bytes(), batch);
 
         Ok(iid_incr.0)
     }
@@ -1015,11 +970,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
             fragment_oid,
         };
 
-        let cf_handle = (self.store.database())
-            .cf_handle(READ_ON_PUSH_CF_NAME)
-            .expect(CF_CREATED_ON_OPEN);
-
-        self.put(Some(cf_handle), &store_key, &fragment_iid, batch)
+        self.put(None, &store_key, &fragment_iid, batch)
     }
 
     #[inline]
@@ -1035,11 +986,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
             fragment_oid,
         };
 
-        let cf_handle = (self.store.database())
-            .cf_handle(READ_ON_PUSH_CF_NAME)
-            .expect(CF_CREATED_ON_OPEN);
-
-        self.delete(Some(cf_handle), &store_key, batch)
+        self.delete(None, &store_key, batch)
     }
 
     #[inline]
