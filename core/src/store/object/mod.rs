@@ -224,9 +224,8 @@ mod keys {
         oid: GenericOid,
         fragment_oid: Option<GenericOid>,
     ) -> Vec<u8> {
-        let mut key = Vec::with_capacity(
-            bucket.len() + oid.len() + 4 + fragment_oid.map_or(0, |id| id.len() + 1),
-        );
+        let capacity = bucket.len() + oid.len() + 4 + fragment_oid.map_or(0, |id| id.len() + 1);
+        let mut key = Vec::with_capacity(capacity);
 
         let bucket_bytes = bucket.as_bytes();
         key.push(u8::try_from(bucket_bytes.len()).expect(ITEM_PART_MAX_LEN_ERROR));
@@ -248,6 +247,8 @@ mod keys {
                 key.extend_from_slice(fragment_bytes);
             }
         }
+
+        debug_assert_eq!(key.len(), capacity);
 
         key
     }
