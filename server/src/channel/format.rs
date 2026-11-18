@@ -35,14 +35,18 @@ pub fn unescape(text: &str) -> String {
             //   The character will be copied in the next bulk pass.
             Some(_) => out.push('\\'),
 
-            // Ignore any trailing backslash.
+            // Copy any trailing backslash.
             // This should never happen as escaped text is always surrounded by
             // `"`, and a trailing backslash here would mean we split on an
             // escaped quote (which shouldn’t happen).
-            None => tracing::error!(
-                ?text,
-                "Text has trailing backslash, this should not happen."
-            ),
+            None => {
+                tracing::error!(
+                    ?text,
+                    "Text has trailing backslash, this should not happen."
+                );
+                // Still add trailing backslash, for correctness.
+                out.push('\\')
+            }
         }
     }
 
@@ -64,7 +68,7 @@ mod tests {
         );
         assert_eq!(
             unescape(r#"look at \\\\"\\\" me i'm \\"\"trying to hack you\""#),
-            r#"look at \\\\"\\" me i'm \\""trying to hack you""#.to_string()
+            r#"look at \\"\" me i'm \""trying to hack you""#.to_string()
         );
 
         // Regression: unknown escape sequences must pass through unchanged.
@@ -72,7 +76,7 @@ mod tests {
             unescape(r"C:\Windows\System32"),
             r"C:\Windows\System32".to_string()
         );
-        assert_eq!(unescape("trailing \\"), "trailing \\".to_string());
+        assert_eq!(unescape(r"trailing \"), r"trailing \".to_string());
     }
 }
 
