@@ -2967,6 +2967,7 @@ dependencies = [
  "rocksdb",
  "serde",
  "thiserror 2.0.21",
+ "time",
  "tracing",
  "tracing-error",
  "tracing-subscriber",
@@ -2996,6 +2997,7 @@ dependencies = [
  "sonic_client",
  "thiserror 2.0.21",
  "tikv-jemallocator",
+ "time",
  "tracing",
  "tracing-subscriber",
 ]

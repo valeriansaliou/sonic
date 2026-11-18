@@ -109,7 +109,7 @@ impl ChannelHandle {
                 #[cfg(feature = "experimental-api")]
                 write!(
                     stream,
-                    " caps(dynamic-config,info-reset,preset-bulk-load,push-capacity,push-multipart,push-new,push-noindex,trigger-compact,trigger-flush)"
+                    " caps(dynamic-config,info-reset,preset-bulk-load,push-capacity,push-multipart,push-new,push-noindex,push-ts,trigger-compact,trigger-flush)"
                 )
                 .expect("write failed");
 

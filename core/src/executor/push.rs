@@ -12,6 +12,7 @@ use rocksdb::WriteBatch;
 use whatlang::Lang;
 
 use crate::lexer::preprocessor::Preprocessor;
+use crate::store::kv::Timestamp;
 use crate::store::kv::encoding::ToKvKeyPart;
 use crate::store::object::FragmentMetadata;
 use crate::store::rocksdb::WriteOptions;
@@ -24,6 +25,7 @@ pub struct PushOptions {
     pub is_incomplete: bool,
     pub capacity: Option<usize>,
     pub no_index: bool,
+    pub timestamp: Option<Timestamp>,
 }
 
 impl super::Executor {
@@ -47,7 +49,7 @@ impl super::Executor {
 
         tracing::Span::current().record("input_len", text.len());
 
-        let (text, assume_new) = match self.multipart_push_context.deref_mut() {
+        let (text, assume_new, timestamp) = match self.multipart_push_context.deref_mut() {
             // Received first chunk: initiate multipart context.
             None if options.is_incomplete => {
                 self.multipart_push_context.init(
@@ -55,6 +57,7 @@ impl super::Executor {
                     fragment_oid.map(|oid| oid.to_string()),
                     // `NEW` in any multipart chunk is considered `NEW` on commit.
                     options.assume_new,
+                    options.timestamp,
                     options.capacity,
                     &text,
                 );
@@ -65,13 +68,18 @@ impl super::Executor {
             // Normal `PUSH`.
             None => {
                 // Proceed with the rest of the code
-                (text, options.assume_new)
+                (text, options.assume_new, options.timestamp)
             }
 
             // Received multipart chunk: update multipart context.
             Some(ctx) if ctx.has_matching_ids(object_oid, fragment_oid) => {
                 // `NEW` in any multipart chunk is considered `NEW` on commit.
                 ctx.assume_new |= options.assume_new;
+
+                // If `TIMESTAMP` is present, override any existing value.
+                if let Some(ts) = options.timestamp {
+                    ctx.timestamp = Some(ts);
+                }
 
                 ctx.original_text.push_str(text);
 
@@ -84,10 +92,10 @@ impl super::Executor {
                     // NOTE: Doing it now is very important, otherwise a multipart push of
                     //   an object/fragment containing only ignored Unicode chars or stopwords
                     //   would cause the next request to fail (it has been observed)!
-                    let (text, assume_new) = self.multipart_push_context.clear();
+                    let (text, assume_new, timestamp) = self.multipart_push_context.clear();
 
                     // Proceed with the rest of the code.
-                    (text, assume_new)
+                    (text, assume_new, timestamp)
                 }
             }
 
@@ -126,6 +134,12 @@ impl super::Executor {
             }
         };
 
+        // Use “now” as fallback if no timestamp was provided.
+        // Note that Sonic uses microsecond precision for timestamps so even on
+        // bulk ingestions we shouldn’t get too many conflicts (raw Sonic
+        // operations are in the 4–6µs range).
+        let timestamp = timestamp.unwrap_or_else(|| time::Timestamp::now().into());
+
         // Store originals.
         {
             let _object_read_guard = self.object_store_pool.lock_read_access();
@@ -137,7 +151,7 @@ impl super::Executor {
 
             let mut batch = WriteBatch::default();
 
-            let meta = FragmentMetadata::new(lang);
+            let meta = FragmentMetadata::new(lang, timestamp);
 
             // Store original text
             if assume_new {
@@ -216,7 +230,13 @@ impl super::Executor {
 
             // Link object to term
             for (term_hash, &tf) in terms_sorted.iter() {
-                kv_repo.update_term_to_iid(&mut batch, term_hash, object_iid, Some(tf));
+                kv_repo.update_term_to_iid(
+                    &mut batch,
+                    term_hash,
+                    object_iid,
+                    Some(tf),
+                    Some(timestamp),
+                );
             }
 
             // Link fragment to term
@@ -228,6 +248,7 @@ impl super::Executor {
                         term_hash,
                         fragment_iid,
                         Some(tf),
+                        Some(timestamp),
                     );
                 }
             }

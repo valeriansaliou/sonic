@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use crate::Leveled;
 use crate::store::generic::*;
+use crate::store::kv::Timestamp;
 pub use crate::store::rocksdb::pool::{GenericKvStorePool, KvStoreId};
 use crate::store::rocksdb::util::RocksDbKeyPrefixIter;
 use crate::store::rocksdb::{
@@ -348,19 +349,27 @@ impl Default for OptionalLangCode {
 #[repr(C, packed)]
 pub struct FragmentMetadata {
     lang: OptionalLangCode,
+    timestamp: Timestamp,
 }
 
 impl FragmentMetadata {
-    pub fn new(lang: Option<whatlang::Lang>) -> Self {
+    pub fn new(lang: Option<whatlang::Lang>, timestamp: Timestamp) -> Self {
         let lang_opt = lang
             .map(LangCode::from)
             .map_or(OptionalLangCode::NONE, OptionalLangCode::some);
 
-        Self { lang: lang_opt }
+        Self {
+            lang: lang_opt,
+            timestamp,
+        }
     }
 
     pub fn lang(&self) -> Option<whatlang::Lang> {
         self.lang.get().and_then(LangCode::to_lang)
+    }
+
+    pub fn timestamp(&self) -> &Timestamp {
+        &self.timestamp
     }
 }
 

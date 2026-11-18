@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock, RwLockReadGuard};
 
-use crate::store::kv::KvStoreId;
+use crate::store::kv::{KvStoreId, Timestamp};
 use crate::store::{AsCollectionHash, GenericIid, GenericOid, GenericOidOwned, StoreItemPart};
 use crate::util::hash::NoopU32HasherBuilder;
 
@@ -263,6 +263,7 @@ impl MultipartPushContextOpt {
         object: GenericOidOwned,
         fragment: Option<GenericOidOwned>,
         assume_new: bool,
+        timestamp: Option<Timestamp>,
         capacity: Option<usize>,
         original_text: &str,
     ) {
@@ -272,6 +273,7 @@ impl MultipartPushContextOpt {
             object,
             fragment,
             assume_new,
+            timestamp,
             original_text: std::mem::take(&mut self.text_buffer),
         };
 
@@ -290,16 +292,16 @@ impl MultipartPushContextOpt {
         self.inner = Some(ctx);
     }
 
-    fn clear(&mut self) -> (&str, bool) {
+    fn clear(&mut self) -> (&str, bool, Option<Timestamp>) {
         debug_assert!(self.inner.is_some());
 
         if let Some(mut inner) = self.inner.take() {
             // Store allocated string before dropping the temporary context.
             std::mem::swap(&mut self.text_buffer, &mut inner.original_text);
 
-            (&self.text_buffer, inner.assume_new)
+            (&self.text_buffer, inner.assume_new, inner.timestamp)
         } else {
-            (&self.text_buffer, false)
+            (&self.text_buffer, false, None)
         }
     }
 }
@@ -342,6 +344,9 @@ struct MultipartPushContext {
 
     /// `NEW` in any multipart chunk is considered `NEW` on commit.
     assume_new: bool,
+
+    /// `TIMESTAMP` can be put in any multipart chunk.
+    timestamp: Option<Timestamp>,
 
     original_text: String,
 }

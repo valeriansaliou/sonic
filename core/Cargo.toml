@@ -30,6 +30,7 @@ fst-regex = { version = "0.3", default-features = false }
 regex-syntax = { version = "0.8", default-features = false, features = ["std", "unicode"] }
 thiserror = { version = "2", default-features = false, features = ["std"] }
 anyhow = { version = "1", default-features = false, features = ["std"] }
+time = { optional = true, version = "0.3", default-features = false, features = ["std"] }
 tracing-error = { version = "0.2", default-features = false, features = ["traced-error"] }
 twox-hash = { version = "2", default-features = false, features = ["xxhash32"] }
 hashbrown = { version = "0.17", default-features = false, features = ["allocator-api2", "default-hasher", "inline-more"] }
@@ -50,10 +51,11 @@ config = { version = "0.15", default-features = false, features = ["toml"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt"] }
 
 [features]
-default = ["stemming", "tokenizer-chinese"]
+default = ["stemming", "tokenizer-chinese", "time"]
 allocator-jemalloc = ["rocksdb/jemalloc"]
 stemming = ["dep:snowball"]
 tokenizer-chinese = ["jieba-rs"]
 tokenizer-japanese = ["lindera-core", "lindera-dictionary", "lindera-tokenizer"]
 short-iids = []
+time = ["dep:time"]
 benchmark = []

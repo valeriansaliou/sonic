@@ -33,6 +33,7 @@ anyhow = { version = "=1.0.104", default-features = false, features = ["std"] }
 # Optional dependencies
 init-tracing-opentelemetry = { optional = true, version = "=0.44.0", default-features = false, features = ["tracing_subscriber_ext", "tls-ring"] }
 rustls = { optional = true, version = "=0.23.46", default-features = false, features = ["ring"] }
+time = { optional = true, version = "=0.3.55", default-features = false, features = ["parsing"] }
 
 [dev-dependencies]
 sonic_client = { version = "=0.6.0", path = "../client", features = ["sync", "tracing", "raw-api", "experimental-api"] }
@@ -49,5 +50,5 @@ tokenizer-japanese = ["sonic-core/tokenizer-japanese"]
 stemming = ["sonic-core/stemming"]
 short-iids = ["sonic-core/short-iids"]
 telemetry = ["dep:init-tracing-opentelemetry", "dep:rustls"]
-experimental-api = ["serde_json"]
+experimental-api = ["serde_json", "dep:time"]
 benchmark = []

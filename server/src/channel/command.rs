@@ -1170,6 +1170,29 @@ impl ChannelCommandIngest {
                         )),
                     },
                     #[cfg(feature = "experimental-api")]
+                    "TIMESTAMP" | "TS" => match time::Timestamp::parse(
+                        meta_value,
+                        &time::format_description::well_known::Rfc3339,
+                    ) {
+                        Ok(timestamp) => {
+                            options.1.timestamp = Some(timestamp.into());
+                            Ok(())
+                        }
+                        Err(_error) => Err(ChannelCommandBase::make_error_invalid_meta_value(
+                            meta_key, meta_value,
+                        )),
+                    },
+                    #[cfg(feature = "experimental-api")]
+                    "TS_MICROS" => match meta_value.parse::<i64>() {
+                        Ok(micros) => {
+                            options.1.timestamp = Some(sonic::store::kv::Timestamp::new(micros));
+                            Ok(())
+                        }
+                        Err(_error) => Err(ChannelCommandBase::make_error_invalid_meta_value(
+                            meta_key, meta_value,
+                        )),
+                    },
+                    #[cfg(feature = "experimental-api")]
                     "NO_INDEX" | "NOINDEX" if meta_value.is_empty() => {
                         options.1.no_index = true;
                         Ok(())
