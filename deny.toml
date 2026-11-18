@@ -28,6 +28,7 @@ unmaintained = "all"
 yanked = "deny"
 ignore = [
     { id = "RUSTSEC-2020-0077", reason = "`memmap` is unmaintained, but `fst` still depends on it and we can’t just bump" },
+    { id = "RUSTSEC-2026-0543", reason = "`chrono` is unmaintained, but `arrow-array` and `parquet` (used for benchmarks) still depend on it and we can’t just bump" },
 ]
 
 [bans]
