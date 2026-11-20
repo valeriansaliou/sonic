@@ -573,6 +573,11 @@ impl TermToIidsEntry {
     pub const fn tf(&self) -> u8 {
         self.tf
     }
+
+    #[inline]
+    pub const fn timestamp(&self) -> &Timestamp {
+        &self.timestamp
+    }
 }
 
 impl From<(RawIid, (u8, Timestamp))> for TermToIidsEntry {
