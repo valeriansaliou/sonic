@@ -345,7 +345,7 @@ impl Default for OptionalLangCode {
 
 #[derive(zerocopy::FromBytes, zerocopy::Immutable, zerocopy::KnownLayout)]
 #[derive(zerocopy::IntoBytes)]
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 #[repr(C, packed)]
 pub struct FragmentMetadata {
     lang: OptionalLangCode,
@@ -370,6 +370,11 @@ impl FragmentMetadata {
 
     pub fn timestamp(&self) -> &Timestamp {
         &self.timestamp
+    }
+
+    #[inline]
+    pub fn into_timestamp(self) -> Timestamp {
+        self.timestamp
     }
 }
 
@@ -558,6 +563,24 @@ pub(crate) mod keys {
 
         // SAFETY: `fragment_len` fits in a `u8` so `+1` cannot overflow as a `usize`.
         &key[..(object_prefix_len + 1 + fragment_len + 1)]
+    }
+
+    /// Given `[3, f, o, o, OBJECT, 3, b, a, r, FRAGMENT, 3, b, a, z, DATA]`,
+    /// extracts `[b, a, z]`.
+    pub(crate) fn extract_fragment_oid(key: &[u8], object_prefix_len: usize) -> GenericOid<'_> {
+        // Soundness check.
+        assert_eq!(key[object_prefix_len], discriminators::object::FRAGMENT);
+
+        let fragment_len = usize::from(key[object_prefix_len + 1]);
+
+        let oid_bytes = &key[(object_prefix_len + 2)..][..fragment_len];
+
+        let oid_str =
+            str::from_utf8(oid_bytes).expect("Key parts are valid UTF-8 per construction");
+
+        // SAFETY: Conditions already checked before writing to the DB, and some
+        //   of them already enforced by construction (e.g. max length).
+        unsafe { GenericOid::from_str_unchecked(oid_str) }
     }
 }
 

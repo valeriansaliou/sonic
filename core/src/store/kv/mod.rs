@@ -8,6 +8,7 @@
 pub(crate) mod encoding;
 pub mod keys;
 mod merge;
+pub(crate) mod raw;
 
 pub mod errors {
     pub use super::encoding::{BadLength, SizeError};
@@ -25,6 +26,7 @@ use rocksdb::WriteBatch;
 use zerocopy::IntoBytes;
 
 use crate::Context as _;
+use crate::config::KvStoreConfig;
 use crate::store::generic::*;
 use crate::store::kv::keys::ToKvStoreKey as _;
 use crate::store::kv::merge::TS_TOMBSTONE;
@@ -156,7 +158,7 @@ impl GenericRocksDbStore for KvStore {
     )]
     fn open(
         store_id: &KvStoreId,
-        config: &crate::config::KvStoreConfig,
+        config: &KvStoreConfig,
         dyn_config: Option<&dyn crate::DynamicConfig>,
     ) -> Result<RocksDbHandle, crate::Error> {
         tracing::debug!("Opening KV store…");
@@ -170,30 +172,7 @@ impl GenericRocksDbStore for KvStore {
             for &cf_name in CF_NAMES {
                 let mut cf_options = base_options.clone();
 
-                if let Some(dyn_config) = dyn_config {
-                    dyn_config.update_kv_store_cf_options(
-                        cf_name,
-                        &mut cf_options,
-                        &config.database,
-                    );
-                }
-
-                match cf_name {
-                    DEFAULT_CF_NAME => {
-                        cf_options
-                            .set_merge_operator_associative("kv_merge", merge::kv_merge_operator);
-                    }
-                    INCOMPRESSIBLE_CF_NAME => {
-                        cf_options
-                            .set_merge_operator_associative("kv_merge", merge::kv_merge_operator);
-
-                        // Never compress this CF.
-                        cf_options.set_compression_type(rocksdb::DBCompressionType::None);
-                        cf_options.set_wal_compression_type(rocksdb::DBCompressionType::None);
-                        cf_options.set_blob_compression_type(rocksdb::DBCompressionType::None);
-                    }
-                    _ => {}
-                }
+                Self::configure_cf_options(&mut cf_options, cf_name, config, dyn_config);
 
                 cf_descriptors.push(rocksdb::ColumnFamilyDescriptor::new(cf_name, cf_options));
             }
@@ -276,9 +255,64 @@ impl GenericRocksDbStore for KvStore {
 }
 
 impl KvStore {
-    #[inline]
-    pub(crate) fn database_opts(&self) -> &rocksdb::Options {
-        &self.database.opts
+    fn configure_cf_options(
+        cf_options: &mut rocksdb::Options,
+        cf_name: &'static str,
+        config: &KvStoreConfig,
+        dyn_config: Option<&dyn crate::DynamicConfig>,
+    ) {
+        if let Some(dyn_config) = dyn_config {
+            dyn_config.update_kv_store_cf_options(cf_name, cf_options, &config.database);
+        }
+
+        match cf_name {
+            DEFAULT_CF_NAME => {
+                cf_options.set_merge_operator_associative("kv_merge", merge::kv_merge_operator);
+            }
+            INCOMPRESSIBLE_CF_NAME => {
+                cf_options.set_merge_operator_associative("kv_merge", merge::kv_merge_operator);
+
+                // Never compress this CF.
+                cf_options.set_compression_type(rocksdb::DBCompressionType::None);
+                cf_options.set_wal_compression_type(rocksdb::DBCompressionType::None);
+                cf_options.set_blob_compression_type(rocksdb::DBCompressionType::None);
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn cf_options(
+        config: &KvStoreConfig,
+        kv_pool: &KvStorePool,
+        store_id: &KvStoreId,
+    ) -> (rocksdb::Options, rocksdb::Options) {
+        let base_options = rocksdb::Options::from(&config.database);
+
+        let dyn_confs = kv_pool.dynamic_configs.read().unwrap();
+        let dyn_conf_opt = dyn_confs.get(store_id).map(Arc::as_ref);
+
+        let cf_options_default = {
+            let mut cf_options = rocksdb::Options::clone(&base_options);
+
+            KvStore::configure_cf_options(&mut cf_options, DEFAULT_CF_NAME, config, dyn_conf_opt);
+
+            cf_options
+        };
+
+        let cf_options_incompressible = {
+            let mut cf_options = rocksdb::Options::clone(&base_options);
+
+            KvStore::configure_cf_options(
+                &mut cf_options,
+                INCOMPRESSIBLE_CF_NAME,
+                config,
+                dyn_conf_opt,
+            );
+
+            cf_options
+        };
+
+        (cf_options_default, cf_options_incompressible)
     }
 }
 
@@ -1222,7 +1256,7 @@ mod tests {
 
     // MARK: Helpers
 
-    pub(in crate::store::kv) fn test_kv_store_config() -> Arc<crate::config::KvStoreConfig> {
+    pub(in crate::store::kv) fn test_kv_store_config() -> Arc<KvStoreConfig> {
         Arc::new(
             config::Config::builder()
                 .add_source(config::File::from_str(
@@ -1231,7 +1265,7 @@ mod tests {
                 ))
                 .build()
                 .unwrap()
-                .get::<crate::config::KvStoreConfig>("store.kv")
+                .get::<KvStoreConfig>("store.kv")
                 .unwrap(),
         )
     }

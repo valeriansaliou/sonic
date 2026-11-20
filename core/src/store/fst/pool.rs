@@ -241,7 +241,7 @@ impl FstStorePool {
         })
     }
 
-    pub(super) fn close(&self, store_id: &FstStoreId) {
+    pub(crate) fn close(&self, store_id: &FstStoreId) {
         tracing::debug!(%store_id, "Closing FST store");
 
         self.graph_pool.write().unwrap().remove(store_id);

@@ -490,6 +490,23 @@ impl<'a> FstRepository<'a> {
     }
 
     #[tracing::instrument(
+        level = "debug",
+        skip_all, fields(store_id = %self.store.target, word_count = words.len()),
+    )]
+    pub fn set_pending(&self, words: impl ExactSizeIterator<Item = Box<[u8]>>) {
+        let mut pending = self.store.pending.lock().unwrap();
+
+        let limit = self.store.config.graph.max_words.unwrap_or(usize::MAX);
+
+        for word in words
+            .filter(|word| !Self::word_over_limit(word))
+            .take(limit)
+        {
+            pending.insert(word, PendingAction::Push);
+        }
+    }
+
+    #[tracing::instrument(
         level = "trace",
         skip_all, fields(store_id = %self.store.target, ?word),
     )]
@@ -687,8 +704,8 @@ impl<'a> FstRepository<'a> {
         self.store.cardinality()
     }
 
-    fn word_over_limit(word: &str) -> bool {
-        if word.len() > WORD_LIMIT_LENGTH {
+    fn word_over_limit(word: impl AsRef<[u8]> + fmt::Debug) -> bool {
+        if word.as_ref().len() > WORD_LIMIT_LENGTH {
             tracing::debug!(?word, "Got over-limit FST word");
 
             true

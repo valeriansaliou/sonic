@@ -472,11 +472,18 @@ impl Timestamp {
     }
 }
 
-#[cfg(feature = "time")]
-impl From<time::Timestamp> for Timestamp {
+impl From<std::time::SystemTime> for Timestamp {
     #[inline]
-    fn from(time: time::Timestamp) -> Self {
-        let mut micros = crate::util::i128_to_i64_lossy(time.as_microseconds());
+    fn from(time: std::time::SystemTime) -> Self {
+        let mut micros = crate::util::i128_to_i64_lossy({
+            use crate::util::u128_to_i128_lossy;
+            use std::time::UNIX_EPOCH;
+
+            match time.duration_since(UNIX_EPOCH) {
+                Ok(duration) => u128_to_i128_lossy(duration.as_micros()),
+                Err(error) => -u128_to_i128_lossy(error.duration().as_micros()),
+            }
+        });
 
         // `TS_TOMBSTONE` and `0` are reserved values. Because timestamps have
         // microsecond precision, and a 1 microsecond difference makes no
@@ -493,6 +500,14 @@ impl From<time::Timestamp> for Timestamp {
         Self {
             micros: little_endian::I64::from(micros),
         }
+    }
+}
+
+#[cfg(feature = "time")]
+impl From<time::Timestamp> for Timestamp {
+    #[inline]
+    fn from(time: time::Timestamp) -> Self {
+        Self::from(std::time::SystemTime::from(time))
     }
 }
 

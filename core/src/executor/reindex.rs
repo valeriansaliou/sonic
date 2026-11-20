@@ -10,15 +10,26 @@
 //! For now, we focus on high-level implementations (database, collection),
 //! but over time we’ll introduce more granularity (bucket, object, fragment).
 
-use indexmap::IndexMap;
-use zerocopy::IntoBytes as _;
+#![allow(
+    clippy::too_many_arguments,
+    reason = "Refactor if you find a way, but it’s okay like this."
+)]
+
+use hashbrown::HashMap;
+use indexmap::{IndexMap, IndexSet};
 
 use crate::Context as _;
 use crate::lexer::preprocessor::Preprocessor;
-use crate::store::kv::keys::ToKvStoreKey as _;
-use crate::store::kv::{self, TermToIidsEntry};
-use crate::store::object::keys::{extract_bucket, extract_object_oid};
-use crate::store::{Bucket, BucketOwned, GenericIid, IidIncr, StoreItemPart, StoreTermHash};
+use crate::store::fst::{FstStoreId, FstStorePool};
+use crate::store::kv::encoding::ToKvKeyPart as _;
+use crate::store::kv::raw::SstWriter;
+use crate::store::kv::{IidToTermsEntry, KvStore, KvStoreId, TermToIidsEntry, Timestamp};
+use crate::store::object::keys::{extract_bucket, extract_fragment_oid, extract_object_oid};
+use crate::store::object::{FragmentMetadata, ObjectStore};
+use crate::store::{
+    Bucket, BucketOwned, CollectionHash, GenericIid, GenericOid, GenericOidOwned, IidIncr,
+    StoreItemPart, StoreTermHash,
+};
 
 // TODO: Factor all of this with existing KV store code.
 
@@ -46,7 +57,7 @@ impl super::Executor {
         //   doesn’t make it easy.
         let _lock = object_store.lock.write().unwrap();
 
-        let mut res = 0usize;
+        let mut bucket_count = 0usize;
 
         let preprocessor = Preprocessor::new(
             self.app_conf.tokenization,
@@ -56,168 +67,417 @@ impl super::Executor {
             true,
         );
 
+        let fixme = "Remove all unwraps";
+
+        let collection_hash = CollectionHash::from_part(collection);
+
+        // PERF: Reuse map across all buckets to allocate less.
+        let mut bucket_term_to_objects = IndexMap::new();
+        // PERF: Reuse set across all buckets to allocate less.
+        let mut bucket_terms = IndexSet::new();
+        // PERF: Reuse map across all objects to allocate less.
+        let mut object_terms = IndexMap::new();
+        // PERF: Reuse map across all fragments to allocate less.
+        let mut fragment_terms = HashMap::new();
+
+        let kv_store = self.kv_pool.acquire(true, collection, None)?.unwrap();
+
+        let (cf_options_default, cf_options_incompressible) = KvStore::cf_options(
+            &self.app_conf.store.kv,
+            &self.kv_pool,
+            &KvStoreId::from_part(collection),
+        );
+
+        let mut sst_writer = {
+            let fixme = "Compute this based on max_open_files and expected index size";
+            let target_sst_file_size: u64 = 256 * 1024 * 1024;
+
+            SstWriter::new(
+                &self.app_conf.store.kv,
+                target_sst_file_size,
+                &cf_options_default,
+                &cf_options_incompressible,
+            )
+        };
+
+        // Initialize empty SSTs.
+        sst_writer.init();
+
         for bucket_prefix in object_store.bucket_prefixes() {
             let bucket_prefix = bucket_prefix?;
             println!("{:02x?}", bucket_prefix);
 
-            res = res.saturating_add(1);
+            index_bucket(
+                collection_hash,
+                bucket_prefix,
+                &preprocessor,
+                &mut sst_writer,
+                &object_store,
+                &self.fst_pool,
+                &mut bucket_term_to_objects,
+                &mut bucket_terms,
+                &mut object_terms,
+                &mut fragment_terms,
+            );
 
-            let mut term_to_objects: IndexMap<StoreTermHash, Vec<TermToIidsEntry>> =
-                IndexMap::new();
-            let mut bucket_iid_incr: Option<IidIncr> = None;
+            sst_writer.rotate_ssts_if_necessary();
 
-            let bucket_prefix_len = bucket_prefix.len();
-
-            let fixme = "unwrap";
-            let mut kv_store = self.kv_pool.acquire(true, collection, None)?.unwrap();
-
-            let bucket = BucketOwned::from(extract_bucket(&bucket_prefix));
-
-            let kv_store_path = self.app_conf.store.kv.path.as_path();
-
-            let mut seqno = 1usize;
-            let mut new_sst_path = || {
-                let path = kv_store_path.join(format!("tmp-{seqno:05}.sst"));
-
-                seqno += (seqno.checked_add(1)).expect("No one should ever reach `usize::MAX`");
-
-                path
-            };
-
-            // A SST that contains keys sorted by object OID.
-            // NOTE: Because Object store keys are iterated in lexicographic
-            //   order, OIDs are guaranteed to be in ascending order.
-            let mut sst_per_oid = rocksdb::SstFileWriter::create(kv_store.database_opts());
-            let fixme = "unwrap";
-            sst_per_oid.open(new_sst_path()).unwrap();
-
-            // A SST that contains keys sorted by object IID.
-            // NOTE: Because IIDs are generated sequencially and stored in
-            //   big-endian, lexicographic order is guaranteed.
-            let mut sst_per_iid = rocksdb::SstFileWriter::create(kv_store.database_opts());
-            let fixme = "unwrap";
-            sst_per_iid.open(new_sst_path()).unwrap();
-
-            let fixme = "Compute this based on max_open_files and expected index size";
-            let target_sst_file_size: u64 = 256 * 1024 * 1024;
-
-            for object_prefix in object_store.object_prefixes(bucket_prefix) {
-                let object_prefix: Vec<u8> = object_prefix?;
-                println!("{:02x?}", object_prefix);
-
-                let bucket = Bucket::from(&bucket);
-
-                let object_oid = extract_object_oid(&object_prefix, bucket_prefix_len);
-                let object_iid = bucket_iid_incr
-                    .map(|mut iid_incr| {
-                        iid_incr.increment();
-                        iid_incr
-                    })
-                    .get_or_insert_default()
-                    .into_inner();
-
-                let fixme = "unwraps";
-                sst_per_oid
-                    .put(
-                        kv::keys::OidToIid {
-                            bucket,
-                            oid: object_oid,
-                        }
-                        .to_bytes(),
-                        object_iid.as_bytes(),
-                    )
-                    .unwrap();
-                sst_per_iid
-                    .put(
-                        kv::keys::IidToOid {
-                            bucket,
-                            iid: object_iid,
-                        }
-                        .to_bytes(),
-                        object_oid.as_bytes(),
-                    )
-                    .unwrap();
-
-                let mut term_frequencies: IndexMap<StoreTermHash, u8> = IndexMap::new();
-
-                // Index object text if it exists.
-                if let Some(object_data) = object_store.get_object_data(&object_prefix)? {
-                    let object_meta = object_store
-                        .get_object_metadata(&object_prefix)?
-                        .unwrap_or_default();
-                    println!(
-                        "{:02x?} -> {:?} ({:?})",
-                        object_prefix,
-                        str::from_utf8(object_data.as_ref()).unwrap(),
-                        object_meta.lang(),
-                    );
-
-                    let text = &String::from_utf8_lossy(object_data.as_ref());
-                    let input = preprocessor.preprocess(text, object_meta.lang());
-
-                    for token in input.tokens() {
-                        let token_hash = token.hash();
-
-                        (term_frequencies.entry(token_hash))
-                            .and_modify(|tf| *tf = tf.saturating_add(1))
-                            .or_insert(1);
-
-                        todo!()
-                    }
-                }
-
-                let mut term_to_fragments: IndexMap<StoreTermHash, GenericIid> = IndexMap::new();
-
-                for fragment_prefix in object_store.fragment_prefixes(object_prefix) {
-                    let fragment_prefix: Vec<u8> = fragment_prefix?;
-                    println!("{:02x?}", fragment_prefix);
-
-                    let object_data = object_store.get_object_data(&fragment_prefix)?.unwrap();
-                    let object_meta = object_store
-                        .get_object_metadata(&fragment_prefix)?
-                        .unwrap_or_default();
-                    println!(
-                        "{:02x?} -> {:?} ({:?})",
-                        fragment_prefix,
-                        str::from_utf8(object_data.as_ref()).unwrap(),
-                        object_meta.lang(),
-                    );
-                }
-
-                if sst_per_oid.file_size() >= target_sst_file_size {
-                    let fixme = "unwrap";
-                    sst_per_oid.finish().unwrap();
-
-                    let fixme = "unwrap";
-                    sst_per_oid.open(new_sst_path()).unwrap();
-                }
-            }
-
-            let fixme = "unwrap";
-            sst_per_oid.finish().unwrap();
+            bucket_count = bucket_count.saturating_add(1);
         }
 
         let fixme = "Delete previously indexed data. As-is it’s not a problem, but if one object was deleted, then the max IID is one lower, and a new PUSH appends data to an existing key which should have been deleted. Is it sufficient to delete the key range from the last written key? Think about it, but likely yes.";
 
-        let mut opts = rocksdb::IngestExternalFileOptions::default();
-        opts.set_allow_blocking_flush(true);
-        opts.set_allow_global_seqno(true);
-        opts.set_move_files(true);
+        sst_writer.finish(&kv_store);
 
         // let kv_store = KvStore::
 
-        Ok(res)
+        Ok(bucket_count)
+    }
+}
+
+fn index_bucket(
+    collection_hash: CollectionHash,
+    bucket_prefix: Vec<u8>,
+    preprocessor: &Preprocessor,
+    sst_writer: &mut SstWriter,
+    object_store: &ObjectStore,
+    fst_pool: &FstStorePool,
+    bucket_term_to_objects: &mut IndexMap<StoreTermHash, Vec<TermToIidsEntry>>,
+    bucket_terms: &mut IndexSet<Box<[u8]>>,
+    object_terms: &mut IndexMap<StoreTermHash, (u8, Timestamp)>,
+    fragment_terms: &mut HashMap<StoreTermHash, u8>,
+) {
+    assert!(bucket_term_to_objects.is_empty());
+    assert!(bucket_terms.is_empty());
+
+    let bucket = BucketOwned::from(extract_bucket(&bucket_prefix));
+    let bucket = Bucket::from(&bucket);
+
+    let bucket_prefix_len = bucket_prefix.len();
+
+    let new_object_iid = {
+        let mut object_iid_incr = IidIncr::default();
+
+        move || {
+            let iid = object_iid_incr.into_inner();
+            object_iid_incr.increment();
+            iid
+        }
+    };
+
+    for object_prefix in object_store.object_prefixes(bucket_prefix) {
+        let object_prefix: Vec<u8> = object_prefix.unwrap();
+        println!("{:02x?}", object_prefix);
+
+        index_object(
+            bucket,
+            object_prefix,
+            bucket_prefix_len,
+            new_object_iid,
+            preprocessor,
+            sst_writer,
+            object_store,
+            bucket_term_to_objects,
+            bucket_terms,
+            object_terms,
+            fragment_terms,
+        );
     }
 
-    #[tracing::instrument(
-        level = "info",
-        skip_all, fields(?collection, ?bucket),
-    )]
-    pub fn reindexb(
-        &self,
-        collection: StoreItemPart,
-        bucket: Bucket,
-    ) -> Result<usize, crate::Error> {
-        todo!()
+    // Store bucket-level Term-To-IIDs.
+    {
+        // Sort entries.
+        for entries in bucket_term_to_objects.values_mut() {
+            entries.sort_by(|a, b| {
+                (a.tf().cmp(&b.tf()).reverse())
+                    .then_with(|| a.timestamp().cmp(b.timestamp()).reverse())
+            });
+        }
+
+        // Sort terms.
+        bucket_term_to_objects.sort_unstable_by_key(|term_hash, _| term_hash.to_kv_key_part());
+
+        // Write entries.
+        sst_writer.set_bucket_term_to_objects(bucket, bucket_term_to_objects);
+    }
+
+    let fixme = "write metas";
+
+    // Create bucket word graph.
+    {
+        let todo = "Delete existing FST";
+
+        let fst_store = fst_pool.acquire(collection_hash, bucket).unwrap();
+        let fst_repo = fst_store.to_repository();
+
+        fst_repo.set_pending(bucket_terms.drain(..));
+
+        // Close FST store.
+        // NOTE: FST is consolidated on drop.
+        drop(fst_store);
+        fst_pool.close(&FstStoreId::new(collection_hash, bucket));
+    }
+}
+
+fn index_object(
+    bucket: Bucket<'_>,
+    object_prefix: Vec<u8>,
+    bucket_prefix_len: usize,
+    mut new_object_iid: impl FnMut() -> GenericIid,
+    preprocessor: &Preprocessor,
+    sst_writer: &mut SstWriter,
+    object_store: &ObjectStore,
+    bucket_term_to_objects: &mut IndexMap<StoreTermHash, Vec<TermToIidsEntry>>,
+    bucket_terms: &mut IndexSet<Box<[u8]>>,
+    object_terms: &mut IndexMap<StoreTermHash, (u8, Timestamp)>,
+    fragment_terms: &mut HashMap<StoreTermHash, u8>,
+) {
+    assert!(object_terms.is_empty());
+
+    let object_oid: GenericOid<'_> = extract_object_oid(&object_prefix, bucket_prefix_len);
+
+    let object_iid = new_object_iid();
+
+    sst_writer.assign_object_iid(bucket, object_oid, object_iid);
+
+    // Index object text if it exists.
+    if let Some(object_data) = object_store.get_object_data(&object_prefix).unwrap() {
+        let object_metadata = object_store
+            .get_object_metadata(&object_prefix)
+            .unwrap()
+            .unwrap_or_default();
+        println!(
+            "{:02x?} -> {:?} ({:?})",
+            object_prefix,
+            str::from_utf8(object_data.as_ref()).unwrap(),
+            object_metadata.lang(),
+        );
+
+        let todo = "Don’t index per-object";
+        process_fragment(
+            object_data,
+            &object_metadata,
+            &preprocessor,
+            bucket_terms,
+            fragment_terms,
+        );
+
+        let object_timestamp = object_metadata.into_timestamp();
+
+        for (term_hash, tf) in fragment_terms.drain() {
+            merge_object_terms(object_terms, term_hash, tf, object_timestamp);
+        }
+    }
+
+    let new_fragment_iid = {
+        let mut fragment_iid_incr = IidIncr::default();
+
+        move || {
+            let iid = fragment_iid_incr.into_inner();
+            fragment_iid_incr.increment();
+            iid
+        }
+    };
+
+    let object_prefix_len = object_prefix.len();
+
+    // Index fragments.
+    {
+        let mut term_to_fragment_iids: IndexMap<StoreTermHash, Vec<TermToIidsEntry>> =
+            IndexMap::new();
+
+        // Clone `object_oid` to untie lifetime from `object_prefix`.
+        // PERF: `object_oid` is always shorter than `object_prefix` (as it’s
+        //   contained in it), so cloning `object_oid` is always cheaper than
+        //   cloning `object_prefix`.
+        let object_oid = GenericOidOwned::from(object_oid.as_str());
+
+        for fragment_prefix in object_store.fragment_prefixes(object_prefix) {
+            let fragment_prefix: Vec<u8> = fragment_prefix.unwrap();
+            println!("{:02x?}", fragment_prefix);
+
+            let Some(data) = object_store.get_object_data(&fragment_prefix).unwrap() else {
+                tracing::warn!("Fragment has no data: {fragment_prefix:02x?}");
+                continue;
+            };
+
+            // SAFETY: It was validated before, we just did an ownership dance.
+            let object_oid = unsafe { GenericOid::from_str_unchecked(object_oid.as_str()) };
+
+            index_fragment(
+                bucket,
+                object_oid,
+                object_iid,
+                &fragment_prefix,
+                object_prefix_len,
+                new_fragment_iid,
+                data,
+                preprocessor,
+                sst_writer,
+                object_store,
+                bucket_terms,
+                object_terms,
+                fragment_terms,
+                &mut term_to_fragment_iids,
+            );
+        }
+
+        // Store object-level Term-To-IIDs.
+        {
+            // Sort entries.
+            for entries in term_to_fragment_iids.values_mut() {
+                entries.sort_by(|a, b| {
+                    (a.tf().cmp(&b.tf()).reverse())
+                        .then_with(|| a.timestamp().cmp(b.timestamp()).reverse())
+                });
+            }
+
+            // Sort terms.
+            term_to_fragment_iids.sort_unstable_by_key(|term_hash, _| term_hash.to_kv_key_part());
+
+            // Write entries.
+            sst_writer.set_object_term_to_fragments(bucket, object_iid, &mut term_to_fragment_iids);
+        }
+    }
+
+    // Link object -> terms.
+    sst_writer.set_iid_to_terms(
+        bucket,
+        object_iid,
+        (object_terms.keys().copied())
+            .map(IidToTermsEntry::new)
+            .collect::<Vec<_>>(),
+    );
+
+    // Link terms -> object.
+    merge_bucket_terms(bucket_term_to_objects, object_iid, object_terms);
+}
+
+fn merge_bucket_terms(
+    bucket_term_to_objects: &mut IndexMap<StoreTermHash, Vec<TermToIidsEntry>>,
+    object_iid: GenericIid,
+    object_terms: &mut IndexMap<StoreTermHash, (u8, Timestamp)>,
+) {
+    use indexmap::map::Entry;
+
+    for (term_hash, (tf, timestamp)) in object_terms.drain(..) {
+        let fragment_term_entry = TermToIidsEntry::new(object_iid, tf, timestamp);
+
+        match bucket_term_to_objects.entry(term_hash) {
+            Entry::Occupied(mut entry) => {
+                let entries = entry.get_mut();
+                entries.push(fragment_term_entry);
+            }
+            Entry::Vacant(entry) => {
+                let entries = vec![fragment_term_entry];
+                entry.insert(entries);
+            }
+        }
+    }
+}
+
+fn index_fragment(
+    bucket: Bucket<'_>,
+    object_oid: GenericOid<'_>,
+    object_iid: GenericIid,
+    fragment_prefix: &[u8],
+    object_prefix_len: usize,
+    mut new_fragment_iid: impl FnMut() -> GenericIid,
+    data: impl AsRef<[u8]>,
+    preprocessor: &Preprocessor,
+    sst_writer: &mut SstWriter,
+    object_store: &ObjectStore,
+    bucket_terms: &mut IndexSet<Box<[u8]>>,
+    object_terms: &mut IndexMap<StoreTermHash, (u8, Timestamp)>,
+    fragment_terms: &mut HashMap<StoreTermHash, u8>,
+    term_to_fragment_iids: &mut IndexMap<StoreTermHash, Vec<TermToIidsEntry>>,
+) {
+    let fragment_oid = extract_fragment_oid(&fragment_prefix, object_prefix_len);
+
+    let fragment_iid = new_fragment_iid();
+
+    sst_writer.assign_fragment_iid(bucket, object_oid, object_iid, fragment_oid, fragment_iid);
+
+    let metadata = object_store
+        .get_object_metadata(&fragment_prefix)
+        .unwrap()
+        .unwrap_or_default();
+    println!(
+        "{:02x?} -> {:?} ({:?})",
+        fragment_prefix,
+        str::from_utf8(data.as_ref()).unwrap(),
+        metadata.lang(),
+    );
+
+    process_fragment(data, &metadata, preprocessor, bucket_terms, fragment_terms);
+
+    let fragment_timestamp = *metadata.timestamp();
+
+    for (term_hash, tf) in fragment_terms.drain() {
+        use indexmap::map::Entry;
+
+        merge_object_terms(object_terms, term_hash, tf, fragment_timestamp);
+
+        let fragment_term_entry = TermToIidsEntry::new(fragment_iid, tf, fragment_timestamp);
+
+        match term_to_fragment_iids.entry(term_hash) {
+            Entry::Occupied(mut entry) => {
+                let entries = entry.get_mut();
+                entries.push(fragment_term_entry);
+            }
+            Entry::Vacant(entry) => {
+                let entries = vec![fragment_term_entry];
+                entry.insert(entries);
+            }
+        }
+    }
+}
+
+fn merge_object_terms(
+    object_terms: &mut IndexMap<StoreTermHash, (u8, Timestamp)>,
+    term_hash: StoreTermHash,
+    tf: u8,
+    timestamp: Timestamp,
+) {
+    use indexmap::map::Entry;
+
+    match object_terms.entry(term_hash) {
+        Entry::Occupied(mut entry) => {
+            let (total_tf, max_timestamp) = entry.get_mut();
+            *total_tf = total_tf.saturating_add(tf);
+            *max_timestamp = (*max_timestamp).max(timestamp);
+        }
+        Entry::Vacant(entry) => {
+            entry.insert((tf, timestamp));
+        }
+    }
+}
+
+fn process_fragment(
+    data: impl AsRef<[u8]>,
+    metadata: &FragmentMetadata,
+    preprocessor: &Preprocessor,
+    bucket_terms: &mut IndexSet<Box<[u8]>>,
+    fragment_terms: &mut HashMap<StoreTermHash, u8>,
+) {
+    assert!(fragment_terms.is_empty());
+
+    let text = &String::from_utf8_lossy(data.as_ref());
+    let input = preprocessor.preprocess(text, metadata.lang());
+
+    for token in input.tokens() {
+        use hashbrown::hash_map::Entry;
+
+        match fragment_terms.entry(token.hash()) {
+            Entry::Occupied(mut entry) => {
+                let tf = entry.get_mut();
+                *tf = tf.saturating_add(1);
+            }
+            Entry::Vacant(entry) => {
+                bucket_terms.insert(Box::from(token.as_original().as_bytes()));
+
+                entry.insert(1);
+            }
+        }
     }
 }

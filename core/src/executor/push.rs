@@ -138,7 +138,7 @@ impl super::Executor {
         // Note that Sonic uses microsecond precision for timestamps so even on
         // bulk ingestions we shouldn’t get too many conflicts (raw Sonic
         // operations are in the 4–6µs range).
-        let timestamp = timestamp.unwrap_or_else(|| time::Timestamp::now().into());
+        let timestamp = timestamp.unwrap_or_else(|| std::time::SystemTime::now().into());
 
         // Store originals.
         {

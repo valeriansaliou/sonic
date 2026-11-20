@@ -99,6 +99,7 @@ pub static COMMANDS_MODE_CONTROL: &[&str] = &[
     "TRIGGER", "INFO",
     #[cfg(feature = "experimental-api")] "INFO_RESET",
     #[cfg(feature = "experimental-api")] "CONFIG",
+    #[cfg(feature = "experimental-api")] "REINDEX",
     "PING", "HELP", "QUIT"
 ];
 #[rustfmt::skip]
