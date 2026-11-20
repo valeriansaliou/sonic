@@ -853,6 +853,8 @@ impl fmt::Debug for FstStore {
 
 #[cfg(test)]
 mod tests {
+    use crate::store::StoreItemPart;
+
     use super::*;
 
     #[test]
@@ -860,7 +862,7 @@ mod tests {
         let fst_pool = test_fst_pool();
 
         let store = fst_pool
-            .acquire("c:test:2".into(), "b:test:2".into())
+            .acquire(StoreItemPart::from_static("c:test:2"), "b:test:2".into())
             .unwrap();
 
         assert!(store.lookup_typos("valerien", 1).is_ok());

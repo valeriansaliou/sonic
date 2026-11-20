@@ -196,7 +196,7 @@ impl FstStorePool {
     )]
     pub fn acquire(
         &self,
-        collection: StoreItemPart,
+        collection: impl Into<CollectionHash>,
         bucket: Bucket,
     ) -> Result<Arc<FstStore>, crate::Error> {
         let store_id = FstStoreId::new(collection, bucket);
@@ -539,6 +539,7 @@ impl fmt::Debug for FstStoreId {
 
 #[cfg(test)]
 mod tests {
+    use crate::store::StoreItemPart;
     use crate::store::fst::tests::test_fst_pool;
 
     #[test]
@@ -547,7 +548,7 @@ mod tests {
 
         assert!(
             fst_pool
-                .acquire("c:test:1".into(), "b:test:1".into())
+                .acquire(StoreItemPart::from_static("c:test:1"), "b:test:1".into())
                 .is_ok()
         );
     }
