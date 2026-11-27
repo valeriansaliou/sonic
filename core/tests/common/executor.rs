@@ -62,9 +62,9 @@ pub fn make_test_executor_with_id(
     update_app_conf(&mut app_conf);
 
     // Create connection pools (does not open any connection yet)
-    let kv_pool = KvStorePool::new(Arc::clone(&app_conf.store.kv));
+    let kv_pool = Arc::new(KvStorePool::new(Arc::clone(&app_conf.store.kv)));
     let fst_pool = FstStorePool::new(Arc::clone(&app_conf.store.fst), Default::default());
-    let object_store_pool = ObjectStorePool::new(Arc::clone(&app_conf.store.object));
+    let object_store_pool = Arc::new(ObjectStorePool::new(Arc::clone(&app_conf.store.object)));
 
     ExecutorGuard {
         id: id.to_string(),
