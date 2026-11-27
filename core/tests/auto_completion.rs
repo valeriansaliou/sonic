@@ -11,8 +11,6 @@ use crate::common::*;
 /// Search queries should be auto-completed.
 #[test]
 fn test_search_auto_completion() {
-    init_logging();
-
     #[rustfmt::skip]
     let examples = [
         ("Have you received the document?", "doc"),

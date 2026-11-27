@@ -56,6 +56,8 @@ pub fn make_test_executor_with_id(
     id: impl ToString,
     update_app_conf: impl FnOnce(&mut sonic::Config),
 ) -> ExecutorGuard {
+    super::init_logging();
+
     let mut app_conf = make_config(&defaults_toml());
     update_app_conf(&mut app_conf);
 
