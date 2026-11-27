@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use criterion::BenchmarkId;
 use indexmap::IndexSet;
-use sonic_benchmarks::profiling::PROFILING_MODE;
+use sonic_benchmarks::profiling::{PROFILING_MODE, profiling_output};
 use sonic_client::control::SonicChannelControlBlocking;
 use sonic_client::ingest::SonicChannelIngestBlocking;
 use sonic_client::search::SonicChannelSearchBlocking;
@@ -35,7 +35,6 @@ use sonic_benchmarks::util::logging::HumanBytes;
 use sonic_benchmarks::util::logging::SERVER_LOG_LEVEL;
 use sonic_benchmarks::util::random::{SplitMix64, build_dictionary};
 
-use crate::common::profiling_output;
 use crate::parallelism_common::prefetch::spawn_prefetcher;
 
 static DICTIONARY: LazyLock<Vec<String>> = LazyLock::new(|| {

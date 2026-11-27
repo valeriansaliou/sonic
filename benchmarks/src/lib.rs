@@ -12,6 +12,7 @@ use std::sync::{Arc, LazyLock, atomic};
 use sonic_client::SonicMultiplexer;
 
 use crate::globals::{BENCH_DATA_PATH, SONIC_BIN_PATH};
+use crate::profiling::profiling_output;
 use crate::util::logging::SERVER_LOG_LEVEL;
 use crate::util::path_guard::PathGuard;
 
@@ -147,9 +148,9 @@ impl RunContext {
         self.password = password;
         tracing::debug!("Started Sonic");
 
-        //         if let Some(profiling_mode) = PROFILING_MODE.as_ref() {
-        //             self.start_profiling(profiling_mode);
-        //         }
+        if let Some(profiling_mode) = profiling::PROFILING_MODE.as_ref() {
+            self.start_profiling(profiling_mode, profiling_output(None));
+        }
         //
         //         self.wait_until_ready();
         //         tracing::debug!("Sonic is ready");

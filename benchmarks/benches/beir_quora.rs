@@ -4,8 +4,6 @@
 // Copyright: 2026, Baptiste Jamin <baptiste@crisp.chat>
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
-mod common;
-
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader};

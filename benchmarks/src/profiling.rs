@@ -30,6 +30,41 @@ pub static PROFILING_MODE: LazyLock<Option<ProfilingMode>> =
         }
     });
 
+pub static SONIC_BENCH_TRACES_PATH: LazyLock<PathBuf> = LazyLock::new(|| {
+    let path = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/target/tmp/bench-traces",
+    ))
+    .to_path_buf();
+
+    if !path.exists() {
+        std::fs::create_dir_all(&path).unwrap();
+    }
+
+    path
+});
+
+pub fn profiling_output(run_name: Option<&str>) -> std::path::PathBuf {
+    let mut output = SONIC_BENCH_TRACES_PATH.clone();
+
+    if let Some(run_name) = run_name {
+        output = output.join(run_name)
+    } else {
+        output = output.join(env!("CARGO_CRATE_NAME"))
+    }
+
+    let id = std::time::SystemTime::now()
+        .duration_since(std::time::SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+
+    output = output
+        .with_extension(id.to_string())
+        .with_added_extension("trace");
+
+    output
+}
+
 impl RunContext {
     pub fn start_profiling(&mut self, profiling_mode: &ProfilingMode, output: PathBuf) {
         let sonic = self.sonic.as_ref().unwrap();

@@ -4,7 +4,6 @@
 // Copyright: 2026, Rémi Bardon <remi@remibardon.name>
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
-mod common;
 mod parallelism_common;
 
 use std::path::{Path, PathBuf};
@@ -19,10 +18,9 @@ use sonic_benchmarks::huggingface::download::download_shards;
 use sonic_benchmarks::huggingface::load::iter_shard;
 use sonic_benchmarks::huggingface::wikipedia::WikipediaArticle;
 use sonic_benchmarks::prelude::*;
-use sonic_benchmarks::profiling::PROFILING_MODE;
+use sonic_benchmarks::profiling::{PROFILING_MODE, profiling_output};
 use sonic_client::search::QuerySnippetsConfig;
 
-use crate::common::profiling_output;
 use crate::parallelism_common::*;
 
 const COLLECTION: &str = "wikipedia";

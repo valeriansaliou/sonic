@@ -4,7 +4,6 @@
 // Copyright: 2026, Rémi Bardon <remi@remibardon.name>
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
-mod common;
 mod parallelism_common;
 
 use std::sync::{Arc, RwLock};

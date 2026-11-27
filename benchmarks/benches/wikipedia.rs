@@ -4,8 +4,6 @@
 // Copyright: 2026, Rémi Bardon <remi@remibardon.name>
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
-mod common;
-
 use std::hint::black_box;
 use std::path::PathBuf;
 use std::sync::LazyLock;
