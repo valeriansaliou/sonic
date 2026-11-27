@@ -57,6 +57,15 @@ impl super::Executor {
         //   doesn’t make it easy.
         let _lock = object_store.lock.write().unwrap();
 
+        let collection_hash = CollectionHash::from_part(collection);
+
+        {
+            // let start = std::time::Instant::now();
+            self.object_store_pool
+                .flush(true, |c| *c == collection_hash);
+            // eprintln!("Flush took {:.3?}", start.elapsed());
+        }
+
         let mut bucket_count = 0usize;
 
         let preprocessor = Preprocessor::new(
@@ -105,7 +114,7 @@ impl super::Executor {
 
         for bucket_prefix in object_store.bucket_prefixes() {
             let bucket_prefix = bucket_prefix?;
-            println!("{:02x?}", bucket_prefix);
+            // println!("{:02x?}", bucket_prefix);
 
             index_bucket(
                 collection_hash,
@@ -155,7 +164,7 @@ fn index_bucket(
 
     let bucket_prefix_len = bucket_prefix.len();
 
-    let new_object_iid = {
+    let mut new_object_iid = {
         let mut object_iid_incr = IidIncr::default();
 
         move || {
@@ -165,15 +174,18 @@ fn index_bucket(
         }
     };
 
+    // let mut object_count: usize = 0;
+    // let mut start = std::time::Instant::now();
+
     for object_prefix in object_store.object_prefixes(bucket_prefix) {
         let object_prefix: Vec<u8> = object_prefix.unwrap();
-        println!("{:02x?}", object_prefix);
+        // println!("{:02x?}", object_prefix);
 
         index_object(
             bucket,
             object_prefix,
             bucket_prefix_len,
-            new_object_iid,
+            &mut new_object_iid,
             preprocessor,
             sst_writer,
             object_store,
@@ -182,6 +194,16 @@ fn index_bucket(
             object_terms,
             fragment_terms,
         );
+
+        // object_count += 1;
+        // const PAGE_SIZE: u32 = 10_000;
+        // if object_count.is_multiple_of(crate::util::u32_to_usize(PAGE_SIZE)) {
+        //     let elapsed = std::mem::replace(&mut start, std::time::Instant::now()).elapsed();
+        //     eprintln!(
+        //         "Indexing {PAGE_SIZE} took {elapsed:.3?} ({:.1} elem/s)",
+        //         f64::from(PAGE_SIZE) / elapsed.as_secs_f64()
+        //     );
+        // }
     }
 
     // Store bucket-level Term-To-IIDs.
@@ -223,7 +245,7 @@ fn index_object(
     bucket: Bucket<'_>,
     object_prefix: Vec<u8>,
     bucket_prefix_len: usize,
-    mut new_object_iid: impl FnMut() -> GenericIid,
+    new_object_iid: &mut impl FnMut() -> GenericIid,
     preprocessor: &Preprocessor,
     sst_writer: &mut SstWriter,
     object_store: &ObjectStore,
@@ -246,12 +268,12 @@ fn index_object(
             .get_object_metadata(&object_prefix)
             .unwrap()
             .unwrap_or_default();
-        println!(
-            "{:02x?} -> {:?} ({:?})",
-            object_prefix,
-            str::from_utf8(object_data.as_ref()).unwrap(),
-            object_metadata.lang(),
-        );
+        // println!(
+        //     "{:02x?} -> {:?} ({:?})",
+        //     object_prefix,
+        //     str::from_utf8(object_data.as_ref()).unwrap(),
+        //     object_metadata.lang(),
+        // );
 
         let todo = "Don’t index per-object";
         process_fragment(
@@ -269,7 +291,7 @@ fn index_object(
         }
     }
 
-    let new_fragment_iid = {
+    let mut new_fragment_iid = {
         let mut fragment_iid_incr = IidIncr::default();
 
         move || {
@@ -294,7 +316,7 @@ fn index_object(
 
         for fragment_prefix in object_store.fragment_prefixes(object_prefix) {
             let fragment_prefix: Vec<u8> = fragment_prefix.unwrap();
-            println!("{:02x?}", fragment_prefix);
+            // println!("{:02x?}", fragment_prefix);
 
             let Some(data) = object_store.get_object_data(&fragment_prefix).unwrap() else {
                 tracing::warn!("Fragment has no data: {fragment_prefix:02x?}");
@@ -310,7 +332,7 @@ fn index_object(
                 object_iid,
                 &fragment_prefix,
                 object_prefix_len,
-                new_fragment_iid,
+                &mut new_fragment_iid,
                 data,
                 preprocessor,
                 sst_writer,
@@ -382,7 +404,7 @@ fn index_fragment(
     object_iid: GenericIid,
     fragment_prefix: &[u8],
     object_prefix_len: usize,
-    mut new_fragment_iid: impl FnMut() -> GenericIid,
+    new_fragment_iid: &mut impl FnMut() -> GenericIid,
     data: impl AsRef<[u8]>,
     preprocessor: &Preprocessor,
     sst_writer: &mut SstWriter,
@@ -402,12 +424,12 @@ fn index_fragment(
         .get_object_metadata(&fragment_prefix)
         .unwrap()
         .unwrap_or_default();
-    println!(
-        "{:02x?} -> {:?} ({:?})",
-        fragment_prefix,
-        str::from_utf8(data.as_ref()).unwrap(),
-        metadata.lang(),
-    );
+    // println!(
+    //     "{:02x?} -> {:?} ({:?})",
+    //     fragment_prefix,
+    //     str::from_utf8(data.as_ref()).unwrap(),
+    //     metadata.lang(),
+    // );
 
     process_fragment(data, &metadata, preprocessor, bucket_terms, fragment_terms);
 
