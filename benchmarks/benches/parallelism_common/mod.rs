@@ -229,7 +229,7 @@ pub fn ingest_parallel_inner<T: Ingestable>(
 
     tracing::info!("Ingesting…");
 
-    let prefetch_limit = 100_000.min(articles_count);
+    let prefetch_limit = 100.min(articles_count);
 
     let (articles, loader) = spawn_prefetcher(prefetch_limit, || {
         let mut src = articles_iter.enumerate();
