@@ -117,16 +117,29 @@ impl<'conf, 'db> SstWriter<'conf, 'db> {
             target_sst_file_size: _,
             seqno: _,
             mut sst_per_oid,
-            sst_per_oid_paths,
+            mut sst_per_oid_paths,
             mut sst_per_iid,
-            sst_per_iid_paths,
+            mut sst_per_iid_paths,
             mut sst_per_iid_cf_incompressible,
-            sst_per_iid_cf_incompressible_paths,
+            mut sst_per_iid_cf_incompressible_paths,
         } = self;
 
-        sst_per_oid.finish().unwrap();
-        sst_per_iid.finish().unwrap();
-        sst_per_iid_cf_incompressible.finish().unwrap();
+        for (sst, paths) in [
+            (&mut sst_per_oid, &mut sst_per_oid_paths),
+            (&mut sst_per_iid, &mut sst_per_iid_paths),
+            (
+                &mut sst_per_iid_cf_incompressible,
+                &mut sst_per_iid_cf_incompressible_paths,
+            ),
+        ] {
+            if sst.file_size() > 0 {
+                sst.finish().unwrap();
+            } else {
+                // TODO: Refactor SST writers and paths into a struct that also holds the
+                //   last uncommitted path so we don’t have to do this error-prone pop.
+                paths.pop();
+            }
+        }
 
         let mut opts = rocksdb::IngestExternalFileOptions::default();
         opts.set_allow_blocking_flush(true);
