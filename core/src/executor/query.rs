@@ -83,7 +83,7 @@ impl super::Executor {
             let term = token.as_normalized();
 
             let token_hash = token.hash();
-            let token_df = kv_repo.get_document_frequency(&token_hash);
+            let token_df = kv_repo.get_document_frequency(token_hash);
             let token_idf = bm25_idf(document_count, token_df);
 
             let is_required = token.is_special();
@@ -132,7 +132,7 @@ impl super::Executor {
                 tracing::trace!(?suggestion, ?term, "Got word suggestion for term");
 
                 let suggestion_hash = StoreTermHash::from(suggestion.as_str());
-                let suggestion_df = kv_repo.get_document_frequency(&suggestion_hash);
+                let suggestion_df = kv_repo.get_document_frequency(suggestion_hash);
                 let suggestion_idf = bm25_idf(document_count, suggestion_df);
 
                 if suggestion_idf < min_idf && !is_required {
@@ -191,7 +191,7 @@ impl super::Executor {
 
         let scoring_matrix =
             ScoringMatrix::build(retain_word_objects, &query_candidates, |term_hash| {
-                kv_repo.get_term_to_iids(term_hash)
+                kv_repo.get_term_to_iids(*term_hash)
             });
 
         let mut all_results = scoring_matrix.flatten(&query_candidates);
@@ -416,7 +416,7 @@ impl super::Executor {
                     ScoringMatrix::build(retain_word_objects, &query_candidates, |term_hash| {
                         kv_repo.get_term_to_fragment_iids(
                             object_iid,
-                            term_hash,
+                            *term_hash,
                             snippets_config.ordering,
                         )
                     });

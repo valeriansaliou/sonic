@@ -75,6 +75,7 @@ macro_rules! impl_int_enum {
     ) => {
         $($const_vis const $const: $repr = $value;)+
 
+        #[derive(PartialEq, Eq)]
         #[repr($repr)]
         $vis enum $t {
             $($case = $const,)+
@@ -85,6 +86,12 @@ macro_rules! impl_int_enum {
                 match self {
                     $(Self::$case => f.write_str(stringify!($const)),)+
                 }
+            }
+        }
+
+        impl std::fmt::Debug for $t {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                std::fmt::Display::fmt(self, f)
             }
         }
 
@@ -149,3 +156,28 @@ pub(crate) fn key_successor(key: &[u8]) -> Option<Vec<u8>> {
 // pub(crate) fn key_range(prefix: Vec<u8>) -> Option<std::ops::Range<Vec<u8>>> {
 //     key_successor(&prefix).map(|end| prefix..end)
 // }
+
+pub(crate) const fn ascii_upper_bytes<const N: usize>(s: &str) -> [u8; N] {
+    let bytes = s.as_bytes();
+    assert!(bytes.len() == N);
+    let mut out = [0u8; N];
+    let mut i = 0;
+    while i < N {
+        out[i] = bytes[i].to_ascii_uppercase();
+        i += 1;
+    }
+    out
+}
+
+macro_rules! ascii_upper {
+    ($s:expr) => {{
+        const INPUT: &str = $s;
+        const BYTES: [u8; INPUT.len()] = crate::util::ascii_upper_bytes::<{ INPUT.len() }>(INPUT);
+        const OUT: &str = match core::str::from_utf8(&BYTES) {
+            Ok(s) => s,
+            Err(_) => panic!("invalid UTF-8"),
+        };
+        OUT
+    }};
+}
+pub(crate) use ascii_upper;

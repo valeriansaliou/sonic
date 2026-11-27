@@ -159,18 +159,12 @@ impl<'conf, 'db> SstWriter<'conf, 'db> {
 
         sst_put(
             &mut self.sst_per_oid,
-            keys::OidToIid {
-                bucket,
-                oid: object_oid,
-            },
+            keys::ObjectOidToIid { bucket, object_oid },
             object_iid.as_bytes(),
         );
         sst_put(
             &mut self.sst_per_iid,
-            keys::IidToOid {
-                bucket,
-                iid: object_iid,
-            },
+            keys::ObjectIidToOid { bucket, object_iid },
             object_oid.as_bytes(),
         );
     }
@@ -215,10 +209,7 @@ impl<'conf, 'db> SstWriter<'conf, 'db> {
 
         sst_put(
             &mut self.sst_per_iid_cf_incompressible,
-            keys::IidToTerms {
-                bucket,
-                iid: object_iid,
-            },
+            keys::ObjectIidToTerms { bucket, object_iid },
             iid_to_terms.as_bytes(),
         );
     }
@@ -233,10 +224,7 @@ impl<'conf, 'db> SstWriter<'conf, 'db> {
         for (term_hash, entries) in term_to_iids.drain(..) {
             sst_put(
                 &mut self.sst_per_oid,
-                keys::TermToIids {
-                    bucket,
-                    term_hash: &term_hash,
-                },
+                keys::TermToObjects { bucket, term_hash },
                 entries.as_bytes(),
             );
         }
@@ -253,10 +241,10 @@ impl<'conf, 'db> SstWriter<'conf, 'db> {
         for (term_hash, entries) in term_to_iids.drain(..) {
             sst_put(
                 &mut self.sst_per_iid,
-                keys::TermToFragmentIids {
+                keys::TermToFragments {
                     bucket,
                     object_iid,
-                    term_hash: &term_hash,
+                    term_hash,
                 },
                 entries.as_bytes(),
             );
@@ -264,6 +252,7 @@ impl<'conf, 'db> SstWriter<'conf, 'db> {
     }
 }
 
+#[track_caller]
 fn sst_put(sst: &mut rocksdb::SstFileWriter, key: impl keys::ToKvStoreKey, value: &[u8]) {
-    sst.put(key.to_bytes(), value).unwrap()
+    sst.put(&key.to_bytes(), value).unwrap()
 }

@@ -53,8 +53,8 @@ impl super::Executor {
             // Received first chunk: initiate multipart context.
             None if options.is_incomplete => {
                 self.multipart_push_context.init(
-                    object_oid.to_string(),
-                    fragment_oid.map(|oid| oid.to_string()),
+                    object_oid.into(),
+                    fragment_oid.map(|oid| oid.into()),
                     // `NEW` in any multipart chunk is considered `NEW` on commit.
                     options.assume_new,
                     options.timestamp,
@@ -232,7 +232,7 @@ impl super::Executor {
             for (term_hash, &tf) in terms_sorted.iter() {
                 kv_repo.update_term_to_iid(
                     &mut batch,
-                    term_hash,
+                    *term_hash,
                     object_iid,
                     Some(tf),
                     Some(timestamp),
@@ -245,7 +245,7 @@ impl super::Executor {
                     kv_repo.update_term_to_fragment_iid(
                         &mut batch,
                         object_iid,
-                        term_hash,
+                        *term_hash,
                         fragment_iid,
                         Some(tf),
                         Some(timestamp),

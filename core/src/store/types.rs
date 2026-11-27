@@ -56,6 +56,12 @@ impl std::fmt::Display for GenericIid {
     }
 }
 
+impl std::fmt::Debug for GenericIid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self, f)
+    }
+}
+
 impl From<RawIidNative> for GenericIid {
     #[inline]
     fn from(value: RawIidNative) -> Self {
@@ -80,6 +86,7 @@ pub struct GenericOid<'a>(StoreItemPart<'a>);
 crate::util::impl_transparent_wrapper_utils!(Deref for GenericOid<'a>(StoreItemPart<'a>));
 crate::util::impl_transparent_wrapper_utils!(From for GenericOid<'a>(StoreItemPart<'a>));
 crate::util::impl_transparent_wrapper_utils!(Debug for GenericOid<'a>(StoreItemPart<'a>));
+crate::util::impl_transparent_wrapper_utils!(Display for GenericOid<'a>(StoreItemPart<'a>));
 
 impl<'a, T> PartialEq<T> for GenericOid<'a>
 where
@@ -106,6 +113,12 @@ impl<'a> GenericOid<'a> {
 }
 
 pub type GenericOidOwned = String;
+
+impl<'a> From<GenericOid<'a>> for GenericOidOwned {
+    fn from(value: GenericOid<'a>) -> Self {
+        Self::from(value.as_str())
+    }
+}
 
 // MARK: Bucket
 
@@ -201,6 +214,12 @@ impl std::fmt::Display for StoreTermHash {
     }
 }
 
+impl std::fmt::Debug for StoreTermHash {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self, f)
+    }
+}
+
 #[cfg(test)]
 mod tests_store_term_hash {
     use super::*;
@@ -222,7 +241,6 @@ pub struct StoreItemPart<'a>(&'a str);
 
 crate::util::impl_transparent_wrapper_utils!(Deref for StoreItemPart<'a>(&'a str));
 crate::util::impl_transparent_wrapper_utils!(Debug for StoreItemPart<'a>(&'a str));
-crate::util::impl_transparent_wrapper_utils!(Display for StoreItemPart<'a>(&'a str));
 
 const STORE_ITEM_PART_LEN_MIN: usize = 1;
 // NOTE: Because of how keys are constructed, this cannot go higher than `u8::MAX` (255).
@@ -267,6 +285,12 @@ impl<'a> StoreItemPart<'a> {
     #[inline]
     pub const fn as_str(self) -> &'a str {
         self.0
+    }
+}
+
+impl<'a> std::fmt::Display for StoreItemPart<'a> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self, f)
     }
 }
 
@@ -594,7 +618,6 @@ macro_rules! impl_primitive_wrapper_utils {
         }
 
         crate::util::impl_transparent_wrapper_utils!(Deref for $t($wrapped));
-        crate::util::impl_transparent_wrapper_utils!(Debug for $t($wrapped));
     };
 }
 use impl_primitive_wrapper_utils;

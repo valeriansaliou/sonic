@@ -382,9 +382,8 @@ impl<'db> KvRepositoryRead<'db> {
     /// Note that because of the underlying use of `i64`, the max value is
     /// `i64::MAX` (hence `u64::MAX / 2`).
     pub fn get_object_count(&self) -> Result<u64, crate::Error> {
-        let store_key = keys::BucketMetaToValue {
+        let store_key = keys::ObjectCount {
             bucket: self.bucket,
-            meta: keys::bucket_meta::ObjectCount,
         };
 
         self.get_pinned(None, &store_key).map(|opt| {
@@ -414,9 +413,9 @@ impl<'db> KvRepositoryRead<'db> {
     #[inline]
     pub fn get_term_to_iids<'a>(
         &'a self,
-        term_hash: &StoreTermHash,
+        term_hash: StoreTermHash,
     ) -> Result<Option<impl ExactSizeIterator<Item = TermToIidsEntry> + 'a>, crate::Error> {
-        let store_key = keys::TermToIids {
+        let store_key = keys::TermToObjects {
             bucket: self.bucket,
             term_hash,
         };
@@ -425,8 +424,8 @@ impl<'db> KvRepositoryRead<'db> {
             .map(|opt| opt.map(|iter| iter.0))
     }
 
-    pub fn get_document_frequency(&self, term_hash: &StoreTermHash) -> u64 {
-        let store_key = keys::TermToIids {
+    pub fn get_document_frequency(&self, term_hash: StoreTermHash) -> u64 {
+        let store_key = keys::TermToObjects {
             bucket: self.bucket,
             term_hash,
         };
@@ -453,20 +452,26 @@ impl<'db> KvRepositoryRead<'db> {
     }
 
     #[inline]
-    pub fn get_oid_to_iid(&self, oid: GenericOid) -> Result<Option<GenericIid>, crate::Error> {
-        let store_key = keys::OidToIid {
+    pub fn get_oid_to_iid(
+        &self,
+        object_oid: GenericOid,
+    ) -> Result<Option<GenericIid>, crate::Error> {
+        let store_key = keys::ObjectOidToIid {
             bucket: self.bucket,
-            oid,
+            object_oid,
         };
 
         self.get_pinned(None, &store_key)
     }
 
     #[inline]
-    pub fn get_iid_to_oid(&self, iid: GenericIid) -> Result<Option<GenericOidOwned>, crate::Error> {
-        let store_key = keys::IidToOid {
+    pub fn get_iid_to_oid(
+        &self,
+        object_iid: GenericIid,
+    ) -> Result<Option<GenericOidOwned>, crate::Error> {
+        let store_key = keys::ObjectIidToOid {
             bucket: self.bucket,
-            iid,
+            object_iid,
         };
 
         self.get_pinned(None, &store_key)
@@ -475,11 +480,11 @@ impl<'db> KvRepositoryRead<'db> {
     #[inline]
     pub fn get_iid_to_terms<'a>(
         &'a self,
-        iid: GenericIid,
+        object_iid: GenericIid,
     ) -> Result<Option<impl ExactSizeIterator<Item = IidToTermsEntry> + 'a>, crate::Error> {
-        let store_key = keys::IidToTerms {
+        let store_key = keys::ObjectIidToTerms {
             bucket: self.bucket,
-            iid,
+            object_iid,
         };
 
         let cf_handle = (self.store.database())
@@ -493,10 +498,9 @@ impl<'db> KvRepositoryRead<'db> {
     /// Note that because of the underlying use of `i64`, the max value is
     /// `i64::MAX` (hence `u64::MAX / 2`).
     pub fn get_fragment_count(&self, object_iid: GenericIid) -> Result<u64, crate::Error> {
-        let store_key = keys::ObjectMetaToValue {
+        let store_key = keys::ObjectFragmentCount {
             bucket: self.bucket,
             object_iid,
-            meta: keys::object_meta::FragmentCount,
         };
 
         self.get_pinned(None, &store_key).map(|opt| {
@@ -527,10 +531,10 @@ impl<'db> KvRepositoryRead<'db> {
     pub fn get_term_to_fragment_iids<'a>(
         &'a self,
         object_iid: GenericIid,
-        term_hash: &StoreTermHash,
+        term_hash: StoreTermHash,
         ordering: Ordering,
     ) -> Result<Option<impl ExactSizeIterator<Item = TermToIidsEntry> + 'a>, crate::Error> {
-        let store_key = keys::TermToFragmentIids {
+        let store_key = keys::TermToFragments {
             bucket: self.bucket,
             object_iid,
             term_hash,
@@ -640,18 +644,16 @@ impl<'a> KvRepositoryReadWrite<'a> {
 impl<'db> KvRepositoryReadWrite<'db> {
     #[inline]
     fn update_object_count(&self, batch: &mut WriteBatch, diff: i64) {
-        let store_key = keys::BucketMetaToValue {
+        let store_key = keys::ObjectCount {
             bucket: self.bucket,
-            meta: keys::bucket_meta::ObjectCount,
         };
 
         self.merge(None, &store_key, &ObjectCount(diff.into()), batch);
     }
 
     fn get_new_iid(&self, batch: &mut WriteBatch) -> Result<GenericIid, crate::Error> {
-        let store_key = keys::BucketMetaToValue {
+        let store_key = keys::ObjectIidIncr {
             bucket: self.bucket,
-            meta: keys::bucket_meta::IidIncr,
         };
 
         let mut cache_guard = self.0.store.iid_incr_per_bucket.write().unwrap();
@@ -743,12 +745,12 @@ impl<'db> KvRepositoryReadWrite<'db> {
     pub fn update_term_to_iid(
         &self,
         batch: &mut WriteBatch,
-        term_hash: &StoreTermHash,
+        term_hash: StoreTermHash,
         iid: GenericIid,
         tf_delta: Option<u8>,
         timestamp: Option<Timestamp>,
     ) {
-        let store_key = keys::TermToIids {
+        let store_key = keys::TermToObjects {
             bucket: self.bucket,
             term_hash,
         };
@@ -765,37 +767,42 @@ impl<'db> KvRepositoryReadWrite<'db> {
         );
     }
 
-    pub fn set_oid_to_iid(&self, batch: &mut WriteBatch, oid: GenericOid, iid: GenericIid) {
-        let store_key = keys::OidToIid {
+    pub fn set_oid_to_iid(
+        &self,
+        batch: &mut WriteBatch,
+        object_oid: GenericOid,
+        object_iid: GenericIid,
+    ) {
+        let store_key = keys::ObjectOidToIid {
             bucket: self.bucket,
-            oid,
+            object_oid,
         };
 
-        self.put(None, &store_key, &iid, batch)
+        self.put(None, &store_key, &object_iid, batch)
     }
 
-    pub fn delete_oid_to_iid(&self, batch: &mut WriteBatch, oid: GenericOid) {
-        let store_key = keys::OidToIid {
+    pub fn delete_oid_to_iid(&self, batch: &mut WriteBatch, object_oid: GenericOid) {
+        let store_key = keys::ObjectOidToIid {
             bucket: self.bucket,
-            oid,
+            object_oid,
         };
 
         self.delete(None, &store_key, batch)
     }
 
-    pub fn set_iid_to_oid(&self, batch: &mut WriteBatch, iid: GenericIid, oid: GenericOid) {
-        let store_key = keys::IidToOid {
+    pub fn set_iid_to_oid(&self, batch: &mut WriteBatch, object_iid: GenericIid, oid: GenericOid) {
+        let store_key = keys::ObjectIidToOid {
             bucket: self.bucket,
-            iid,
+            object_iid,
         };
 
         self.put(None, &store_key, oid.as_bytes(), batch)
     }
 
-    pub fn delete_iid_to_oid(&self, batch: &mut WriteBatch, iid: GenericIid) {
-        let store_key = keys::IidToOid {
+    pub fn delete_iid_to_oid(&self, batch: &mut WriteBatch, object_iid: GenericIid) {
+        let store_key = keys::ObjectIidToOid {
             bucket: self.bucket,
-            iid,
+            object_iid,
         };
 
         self.delete(None, &store_key, batch)
@@ -804,12 +811,12 @@ impl<'db> KvRepositoryReadWrite<'db> {
     pub fn set_iid_to_terms(
         &self,
         batch: &mut WriteBatch,
-        iid: GenericIid,
+        object_iid: GenericIid,
         terms: impl ExactSizeIterator<Item = StoreTermHash>,
     ) {
-        let store_key = keys::IidToTerms {
+        let store_key = keys::ObjectIidToTerms {
             bucket: self.bucket,
-            iid,
+            object_iid,
         };
 
         // Encode iterator into storage serialized format.
@@ -826,12 +833,12 @@ impl<'db> KvRepositoryReadWrite<'db> {
     pub fn update_iid_to_terms(
         &self,
         batch: &mut WriteBatch,
-        iid: GenericIid,
+        object_iid: GenericIid,
         new_terms: impl ExactSizeIterator<Item = StoreTermHash>,
     ) {
-        let store_key = keys::IidToTerms {
+        let store_key = keys::ObjectIidToTerms {
             bucket: self.bucket,
-            iid,
+            object_iid,
         };
 
         // Encode iterator into storage serialized format.
@@ -849,10 +856,10 @@ impl<'db> KvRepositoryReadWrite<'db> {
         self.merge(Some(cf_handle), &store_key, new_terms.as_slice(), batch);
     }
 
-    pub fn delete_iid_to_terms(&self, batch: &mut WriteBatch, iid: GenericIid) {
-        let store_key = keys::IidToTerms {
+    pub fn delete_iid_to_terms(&self, batch: &mut WriteBatch, object_iid: GenericIid) {
+        let store_key = keys::ObjectIidToTerms {
             bucket: self.bucket,
-            iid,
+            object_iid,
         };
 
         let cf_handle = (self.store.database())
@@ -864,10 +871,9 @@ impl<'db> KvRepositoryReadWrite<'db> {
 
     #[inline]
     fn update_fragment_count(&self, batch: &mut WriteBatch, object_iid: GenericIid, diff: i64) {
-        let store_key = keys::ObjectMetaToValue {
+        let store_key = keys::ObjectFragmentCount {
             bucket: self.bucket,
             object_iid,
-            meta: keys::object_meta::FragmentCount,
         };
 
         self.merge(None, &store_key, &FragmentCount(diff.into()), batch);
@@ -881,10 +887,9 @@ impl<'db> KvRepositoryReadWrite<'db> {
         // Increment fragment count
         self.update_fragment_count(batch, object_iid, 1);
 
-        let store_key = keys::ObjectMetaToValue {
+        let store_key = keys::FragmentIidIncr {
             bucket: self.bucket,
             object_iid,
-            meta: keys::object_meta::IidIncr,
         };
 
         let mut cache_guard = self.0.store.iid_incr_per_object.write().unwrap();
@@ -975,12 +980,12 @@ impl<'db> KvRepositoryReadWrite<'db> {
         &self,
         batch: &mut WriteBatch,
         object_iid: GenericIid,
-        term_hash: &StoreTermHash,
+        term_hash: StoreTermHash,
         iid: GenericIid,
         tf_delta: Option<u8>,
         timestamp: Option<Timestamp>,
     ) {
-        let store_key = keys::TermToFragmentIids {
+        let store_key = keys::TermToFragments {
             bucket: self.bucket,
             object_iid,
             term_hash,
@@ -1082,7 +1087,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
 
         // Delete IID from each associated term
         for term_hash in object_terms {
-            self.update_term_to_iid(batch, &term_hash, iid, None, Some(TS_TOMBSTONE));
+            self.update_term_to_iid(batch, term_hash, iid, None, Some(TS_TOMBSTONE));
 
             count = count.checked_add(1).unwrap();
         }
@@ -1122,7 +1127,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
             self.update_term_to_fragment_iid(
                 batch,
                 object_iid,
-                &term_hash,
+                term_hash,
                 fragment_iid,
                 None,
                 Some(TS_TOMBSTONE),
@@ -1207,12 +1212,12 @@ mod tests {
         let action = store.to_repository_read_write("b:test:3".into());
 
         assert_eq!(
-            (action.get_term_to_iids(&1.into()).err()).map(|e| e.to_string()),
+            (action.get_term_to_iids(1.into()).err()).map(|e| e.to_string()),
             None
         );
         assert!({
             let mut batch = WriteBatch::default();
-            action.update_term_to_iid(&mut batch, &1.into(), 2.into(), Some(3), None);
+            action.update_term_to_iid(&mut batch, 1.into(), 2.into(), Some(3), None);
             action.write(batch).is_ok()
         });
 

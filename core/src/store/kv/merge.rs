@@ -10,9 +10,8 @@ use hashbrown::HashSet;
 use indexmap::IndexMap;
 use zerocopy::little_endian;
 
-use crate::store::{kv::keys::ObjectMetaKeyParts, types::*};
-
-use super::encoding::*;
+use crate::store::types::*;
+use crate::{AttachResult as _, Context};
 
 /// This is an empirical value, which represents the average
 /// amount of compression KV merge operations result to.
@@ -52,70 +51,35 @@ pub(super) fn kv_merge_operator(
     existing_val: Option<&[u8]>,
     operands: &rocksdb::MergeOperands,
 ) -> Option<Vec<u8>> {
-    use super::keys::KvStoreKeyDiscriminator as D;
-    use super::keys::KvStoreKeyParts;
-    use super::keys::bucket_meta::BucketMetaKeyDiscriminator as BucketMetaD;
-    use super::keys::object_meta::ObjectMetaKeyDiscriminator as ObjectMetaD;
+    use super::keys::{KeyVariant, KeyVariant as K};
 
-    let KvStoreKeyParts {
-        bucket: _,
-        discriminator,
-        route,
-    } = KvStoreKeyParts::try_from(key).ok()?;
+    let key_variant = KeyVariant::try_from(key)
+        .attach(crate::fields!(?key))
+        .context("Invalid key")
+        .context("kv_merge_operator")
+        .inspect_err(|error| crate::log!(error))
+        .ok()?;
 
-    let discriminator = match D::try_from(discriminator) {
-        Ok(d) => d,
-        Err(error) => {
-            tracing::error!(?key, ?error, "kv_merge_operator: Invalid discriminator");
-            return None;
-        }
-    };
-
-    match discriminator {
-        D::BucketMetaToValue => match BucketMetaD::try_from_kv_key_part(route) {
-            Ok(BucketMetaD::IidIncr) => merge_int_max::<IidIncr>(existing_val, operands),
-            Ok(BucketMetaD::ObjectCount) => merge_int_counter::<8, ObjectCount>(
-                existing_val,
-                operands,
-                ObjectCount::saturating_add,
-            ),
-            Err(error) => {
-                tracing::error!(?key, ?error, "kv_merge_operator: Unrecognized meta key");
-                None
-            }
-        },
-        D::TermToIids | D::TermToFragmentIids => {
+    match key_variant {
+        K::ObjectIidToTerms => unique_int_list::<4>(existing_val, operands),
+        K::TermToObjects | K::TermToFragments => {
             merge_int_set_diffs::<TermToIidsEntry>(existing_val, operands.iter())
         }
-        D::IidToTerms => unique_int_list::<4>(existing_val, operands),
-        D::ObjectMetaToValue => {
-            let meta_key_parts = match ObjectMetaKeyParts::try_from(route) {
-                Ok(parts) => parts,
-                Err(error) => {
-                    tracing::error!(?key, ?error, "kv_merge_operator: Invalid object meta key");
-                    return None;
-                }
-            };
-
-            match ObjectMetaD::try_from(meta_key_parts.discriminator) {
-                Ok(ObjectMetaD::IidIncr) => merge_int_max::<IidIncr>(existing_val, operands),
-                Ok(ObjectMetaD::FragmentCount) => merge_int_counter::<8, FragmentCount>(
-                    existing_val,
-                    operands,
-                    FragmentCount::saturating_add,
-                ),
-                Err(error) => {
-                    tracing::error!(
-                        ?key,
-                        ?error,
-                        "kv_merge_operator: Unrecognized object meta key"
-                    );
-                    None
-                }
-            }
+        K::ObjectFragmentCount => merge_int_counter::<8, FragmentCount>(
+            existing_val,
+            operands,
+            FragmentCount::saturating_add,
+        ),
+        K::ObjectIidIncr | K::FragmentIidIncr => merge_int_max::<IidIncr>(existing_val, operands),
+        K::ObjectCount => {
+            merge_int_counter::<8, ObjectCount>(existing_val, operands, ObjectCount::saturating_add)
         }
-        _ => {
-            tracing::error!(?key, "kv_merge_operator: Unexpected merge key");
+        K::ObjectOidToIid | K::FragmentOidToIid | K::ObjectIidToOid | K::FragmentIidToOid => {
+            tracing::error!(
+                ?key,
+                ?key_variant,
+                "kv_merge_operator: Unexpected merge key"
+            );
             None
         }
     }
