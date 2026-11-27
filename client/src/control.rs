@@ -171,6 +171,19 @@ impl_fns!(
     }
 );
 
+// REINDEX
+
+#[cfg(feature = "experimental-api")]
+impl_fns!(
+    pub fn reindexc(&self, collection: impl AsRef<str>) -> std::io::Result<usize> {
+        self.inner.send(
+            make_command!("REINDEX {}", collection),
+            Discriminant::Result,
+            |data| data.parse().map_err(io_error_invalid_data),
+        )
+    }
+);
+
 // MARK: PING
 
 impl_fns!(
