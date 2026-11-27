@@ -10,7 +10,7 @@ use crate::common::*;
 
 #[test]
 fn test_wip() {
-    let mut executor = make_test_executor(|_app_conf| {});
+    make_test_executor!(executor);
 
     let mut langs = ["eng", "fra", "none"].iter().cycle();
 
