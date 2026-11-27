@@ -78,8 +78,6 @@ impl super::Executor {
 
         let fixme = "Remove all unwraps";
 
-        let collection_hash = CollectionHash::from_part(collection);
-
         // PERF: Reuse map across all buckets to allocate less.
         let mut bucket_term_to_objects = IndexMap::new();
         // PERF: Reuse set across all buckets to allocate less.
