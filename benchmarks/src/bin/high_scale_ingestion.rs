@@ -5,7 +5,7 @@
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, atomic};
 
 use sonic_benchmarks::huggingface::download::download_shards;
 use sonic_benchmarks::huggingface::load::iter_shard;
@@ -97,7 +97,10 @@ fn main() {
 
             $code
 
-            tracing::info!("{label} took {elapsed:?}", label = $label, elapsed = start.elapsed());
+            let elapsed = start.elapsed();
+            tracing::info!("{label} took {elapsed:.3?}", label = $label);
+
+            elapsed
         }};
     }
 
@@ -132,13 +135,14 @@ fn main() {
         drop(control);
     }
 
+    let mut object_counter: u32 = 0;
+    let total_bytes = atomic::AtomicU64::new(0);
+
     // Ingest corpus.
-    timed!("ingest" {
+    let ingest_duration = timed!("ingest" {
         let ingest =
             SonicChannelIngestBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &multiplexer)
                 .unwrap();
-
-        let mut counter = 0;
 
         ingest
             .pipeline(
@@ -152,6 +156,8 @@ fn main() {
                     //     dbg!(item.data());
                     // }
 
+                    total_bytes.fetch_add(u64::try_from(item.data().len()).unwrap(), atomic::Ordering::Relaxed);
+
                     (sonic.push_with_options(
                         COLLECTION,
                         BUCKET,
@@ -161,14 +167,22 @@ fn main() {
                     ), item.id)
                 },
                 |_id, res| {
-                    counter += 1;
+                    object_counter += 1;
                     res.map_err(Box::from)
                 },
             )
             .unwrap();
 
-        tracing::info!("Ingested {counter} items.");
+        tracing::info!("Ingested {object_counter} items.");
     });
+
+    let total_bytes = total_bytes.into_inner();
+
+    tracing::info!(
+        "Ingestion thrpt.: {:.1} Kelem/s ; {:.1} MiB/s",
+        f64::from(object_counter) / ingest_duration.as_secs_f64() / 1000.,
+        (total_bytes as f64) / ingest_duration.as_secs_f64() / (1024. * 1024.),
+    );
 
     // Build index.
 
