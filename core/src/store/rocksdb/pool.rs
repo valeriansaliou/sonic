@@ -75,32 +75,8 @@ impl<Store: GenericRocksDbStore> GenericStorePool for GenericKvStorePool<Store> 
         &self.store_access_lock
     }
 
-    #[tracing::instrument(
-        level = "debug",
-        skip_all, fields(store = %Self::kind(), ?collection, collection_path = tracing::field::Empty),
-    )]
     fn proceed_erase_collection(&self, collection: StoreItemPart) -> Result<u32, crate::Error> {
-        let store_id = KvStoreId::from_part(collection);
-        let collection_path = self.kv_store_config.store_path(&store_id);
-
-        tracing::Span::current().record("collection_path", tracing::field::debug(&collection_path));
-
-        // Force a KV store close
-        self.close(store_id, None);
-
-        if !collection_path.exists() {
-            tracing::debug!("Store does not exist, consider collection already erased");
-            return Ok(0);
-        }
-
-        tracing::trace!("Store exists, erasing collection");
-
-        // Remove KV store storage from filesystem.
-        fs::remove_dir_all(&collection_path).context("Failed erasing store")?;
-
-        tracing::debug!("Store erased successfully");
-
-        Ok(1)
+        self.erase_collection(collection, None)
     }
 
     #[tracing::instrument(
@@ -388,6 +364,38 @@ impl<Store: GenericRocksDbStore> GenericKvStorePool<Store> {
     ) -> Result<u32, crate::Error> {
         self.dispatch_erase(collection, bucket)
             .context("KV erasure failed")
+    }
+
+    #[tracing::instrument(
+        level = "debug",
+        skip_all, fields(store = %Self::kind(), ?collection, collection_path = tracing::field::Empty),
+    )]
+    pub fn erase_collection<'a>(
+        &'a self,
+        collection: StoreItemPart,
+        write_guard: Option<&mut RwLockWriteGuard<'a, HashMap<KvStoreId, Arc<Store>>>>,
+    ) -> Result<u32, crate::Error> {
+        let store_id = KvStoreId::from_part(collection);
+        let collection_path = self.kv_store_config.store_path(&store_id);
+
+        tracing::Span::current().record("collection_path", tracing::field::debug(&collection_path));
+
+        // Force a KV store close
+        self.close(store_id, write_guard);
+
+        if !collection_path.exists() {
+            tracing::debug!("Store does not exist, consider collection already erased");
+            return Ok(0);
+        }
+
+        tracing::trace!("Store exists, erasing collection");
+
+        // Remove KV store storage from filesystem.
+        fs::remove_dir_all(&collection_path).context("Failed erasing store")?;
+
+        tracing::debug!("Store erased successfully");
+
+        Ok(1)
     }
 }
 
