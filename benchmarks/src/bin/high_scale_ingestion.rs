@@ -185,6 +185,29 @@ fn main() {
     );
 
     // Build index.
+    let index_duration = timed!("index" {
+        let control =
+            SonicChannelControlBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &multiplexer)
+                .unwrap();
+
+        control.set_recv_timeout(std::time::Duration::from_hours(1));
+        let bucket_count = control.reindexc(COLLECTION).unwrap();
+
+        tracing::info!("Indexed {bucket_count} buckets.");
+    });
+
+    tracing::info!(
+        "Indexing thrpt.: {:.1} Kelem/s ; {:.1} MiB/s",
+        f64::from(object_counter) / index_duration.as_secs_f64() / 1000.,
+        (total_bytes as f64) / index_duration.as_secs_f64() / (1024. * 1024.),
+    );
+
+    #[rustfmt::skip]
+    tracing::info!(
+        "Total thrpt.: {:.1} Kelem/s ; {:.1} MiB/s",
+        f64::from(object_counter) / (ingest_duration + index_duration).as_secs_f64() / 1000.,
+        (total_bytes as f64) / (ingest_duration + index_duration).as_secs_f64() / (1024. * 1024.),
+    );
 
     tracing::info!("Done.");
 }
