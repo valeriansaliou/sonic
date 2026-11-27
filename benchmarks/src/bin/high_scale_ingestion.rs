@@ -10,7 +10,7 @@ use std::sync::{LazyLock, atomic};
 use sonic_benchmarks::huggingface::download::download_shards;
 use sonic_benchmarks::huggingface::load::iter_shard;
 use sonic_benchmarks::huggingface::wikipedia::WikipediaArticle;
-use sonic_benchmarks::prelude::*;
+use sonic_benchmarks::{prelude::*, timed};
 
 const COLLECTION: &str = "bench";
 
@@ -90,20 +90,6 @@ fn main() {
     // let bench_name = format!("[bench={bench_conf_name}][sonic={sonic_conf_name}]");
     let bench_name = format!("[bench={bench_conf_name}]");
 
-    let fixme = "Move macro";
-    macro_rules! timed {
-        ($label:literal $code:block) => {{
-            let start = std::time::Instant::now();
-
-            $code
-
-            let elapsed = start.elapsed();
-            tracing::info!("{label} took {elapsed:.3?}", label = $label);
-
-            elapsed
-        }};
-    }
-
     {
         let control =
             SonicChannelControlBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &multiplexer)
@@ -139,7 +125,7 @@ fn main() {
     let total_bytes = atomic::AtomicU64::new(0);
 
     // Ingest corpus.
-    let ingest_duration = timed!("ingest" {
+    let ((), ingest_duration) = timed!("ingest" {
         let ingest =
             SonicChannelIngestBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &multiplexer)
                 .unwrap();
@@ -185,7 +171,7 @@ fn main() {
     );
 
     // Build index.
-    let index_duration = timed!("index" {
+    let ((), index_duration) = timed!("index" {
         let control =
             SonicChannelControlBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &multiplexer)
                 .unwrap();

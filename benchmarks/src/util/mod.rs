@@ -10,3 +10,17 @@ pub mod logging;
 pub mod path_guard;
 pub mod random;
 pub mod spawn_guard;
+
+#[macro_export]
+macro_rules! timed {
+    ($label:literal $code:block) => {{
+        let start = std::time::Instant::now();
+
+        let res = $code;
+
+        let elapsed = start.elapsed();
+        tracing::info!("{label} took {elapsed:.3?}", label = $label);
+
+        (res, elapsed)
+    }};
+}
