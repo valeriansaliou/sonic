@@ -17,7 +17,6 @@ use crate::common::*;
 /// sync with insertions.
 #[test]
 fn test_consolidation_required() {
-    init_logging();
     let mut executor = make_test_executor(|_| {});
 
     assert_eq!(exec!(executor -> COUNT "foo"), 0);
@@ -36,7 +35,6 @@ fn test_consolidation_required() {
 /// Ensures that pushing some text creates the associated collection and bucket.
 #[test]
 fn test_push_creates_collection_and_bucket() {
-    init_logging();
     let mut executor = make_test_executor(|_| {});
 
     assert_eq!(exec!(executor -> COUNT "foo"), 0);

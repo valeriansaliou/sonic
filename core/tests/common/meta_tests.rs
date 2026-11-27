@@ -11,7 +11,6 @@ macro_rules! test_ingest_then_query {
         push: $sentence:tt $([$check:ident])* $(LANG($ingest_lang:expr))?,
         query: $examples:tt $(LANG($query_lang:expr))? $(,)?
     ) => {
-        init_logging();
         #[allow(unused_mut)]
         let mut executor = make_test_executor(|#[allow(unused)] app_conf| {
             $($(app_conf.normalization.$nc_field = $nc_value;)+)?

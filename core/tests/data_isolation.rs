@@ -13,7 +13,5 @@ use crate::common::*;
 #[test]
 #[ignore]
 fn todo() {
-    init_logging();
-
     unimplemented!()
 }

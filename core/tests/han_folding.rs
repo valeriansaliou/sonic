@@ -14,8 +14,6 @@ use crate::common::*;
 #[test]
 #[ignore = "Not supported yet"] // TIP: For this, see crate `deunicode`.
 fn test_chinese_folding() {
-    init_logging();
-
     #[rustfmt::skip]
     let examples = [
         ("圖書館", "图书馆"),
@@ -37,8 +35,6 @@ fn test_chinese_folding() {
 #[test]
 #[ignore = "Not supported yet"] // TIP: For this, see crate `deunicode`.
 fn test_chinese_mixed_input() {
-    init_logging();
-
     #[rustfmt::skip]
     let examples = [
         ("北京", "bei"),

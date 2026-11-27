@@ -13,7 +13,6 @@ use crate::common::*;
 /// See <https://github.com/valeriansaliou/sonic/issues/300>.
 #[test]
 fn test_config_stopwords_deny() {
-    init_logging();
     let mut executor = make_test_executor(|app_conf| {
         app_conf.stopwords.deny = Arc::new(["foobar"].into_iter().map(ToOwned::to_owned).collect());
     });
@@ -36,8 +35,6 @@ fn test_config_stopwords_deny() {
 #[test]
 #[allow(clippy::approx_constant)]
 fn test_minimum_term_idf() {
-    init_logging();
-
     // NOTE: This is an implementation detail.
     fn bm25_idf(document_count: u64, document_frequency: u64) -> f32 {
         debug_assert!(

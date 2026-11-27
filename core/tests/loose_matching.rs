@@ -13,8 +13,6 @@ use crate::common::*;
 /// Search should be case-insensitive.
 #[test]
 fn test_search_is_case_insensitive_simple() {
-    init_logging();
-
     let examples = [
         ("HeLLo", "hello"),
         ("ΚΌΣΜΟΣ", "κόσμος"),
@@ -40,8 +38,6 @@ fn test_search_is_case_insensitive_simple() {
 /// This test ensures Sonic does proper case folding.
 #[test]
 fn test_search_is_case_insensitive_proper() {
-    init_logging();
-
     let examples = [
         ("ΚΌΣΜΟΣ", "κόσμοσ"),
         ("ΚΌΣΜΟΣ", "κόσμος"),
@@ -66,8 +62,6 @@ fn test_search_is_case_insensitive_proper() {
 #[test]
 #[ignore = "Style folding supported yet (need to normalize before matching special patterns)"]
 fn test_search_is_unicode_normalized() {
-    init_logging();
-
     let examples = [
         // Ligatures
         ("ﬃ", "ffi"),
@@ -120,8 +114,6 @@ fn test_search_is_diacritics_insensitive() {
 
 #[test]
 fn test_no_fuzzy_matching_for_ids() {
-    init_logging();
-
     struct TestMatches1st<'a> {
         messages: Vec<&'a str>,
         query: &'a str,
@@ -243,7 +235,6 @@ fn test_no_fuzzy_matching_for_ids() {
 /// Ensures ranking of loose matches is correct.
 #[test]
 fn test_loose_matches_ranking() {
-    init_logging();
     let mut executor = make_test_executor(|app_conf| {
         // Disable stemming to make results more predictable.
         app_conf.normalization.stemming_enabled = false;

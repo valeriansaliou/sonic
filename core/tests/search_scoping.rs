@@ -13,7 +13,6 @@ use crate::common::*;
 /// Search queries can be scoped by bucket.
 #[test]
 fn test_search_scoping_by_bucket() {
-    init_logging();
     let mut executor = make_test_executor(|_| {});
 
     exec!(executor -> PUSH "messages" "user:1" "chat:1" "Hey! Have you noticed how fast Sonic is?");

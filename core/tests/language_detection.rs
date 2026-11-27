@@ -39,8 +39,6 @@ fn test_search_language_aware() {
 /// Language is case-insensitive.
 #[test]
 fn test_lang_is_case_insensitive() {
-    init_logging();
-
     #[rustfmt::skip]
     let examples = [
         ("Allons au cinéma", "FRA"),
@@ -62,7 +60,5 @@ fn test_lang_is_case_insensitive() {
 #[test]
 #[ignore = "Not implemented yet"]
 fn test_none_is_special_lang() {
-    init_logging();
-
     unimplemented!()
 }

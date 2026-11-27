@@ -17,7 +17,6 @@ fn test_unicode_normalization_ingest() {
     let café_nfd = "cafe\u{301}";
 
     fn test(unicode_normalization: Option<UnicodeNormalization>, ingest: &str, expected: &str) {
-        init_logging();
         let mut executor = make_test_executor(|app_conf| {
             app_conf.normalization = sonic::config::NormalizationConfig {
                 unicode_normalization,
