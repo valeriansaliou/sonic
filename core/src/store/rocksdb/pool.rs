@@ -27,24 +27,24 @@ pub type KvStoreId = CollectionHash;
 // NOTE: This type cannot be generic over a lifetime as spawning threads would
 //   force it to be `'static`.
 pub struct GenericKvStorePool<Store: GenericRocksDbStorePub> {
-    pool: Arc<RwLock<HashMap<KvStoreId, Arc<Store>>>>,
+    pool: RwLock<HashMap<KvStoreId, Arc<Store>>>,
     pub(super) kv_store_config: Arc<crate::config::KvStoreConfig>,
-    pub(crate) dynamic_configs: Arc<RwLock<HashMap<KvStoreId, Arc<dyn DynamicConfig>>>>,
-    pub(super) store_access_lock: Arc<RwLock<()>>,
-    store_acquire_lock: Arc<Mutex<()>>,
-    store_flush_lock: Arc<Mutex<()>>,
+    pub(crate) dynamic_configs: RwLock<HashMap<KvStoreId, Arc<dyn DynamicConfig>>>,
+    pub(super) store_access_lock: RwLock<()>,
+    store_acquire_lock: Mutex<()>,
+    store_flush_lock: Mutex<()>,
     pub stats: Arc<Store::PoolStats>,
 }
 
 impl<Store: GenericRocksDbStorePub> GenericKvStorePool<Store> {
     pub fn new(kv_store_config: Arc<crate::config::KvStoreConfig>) -> Self {
         Self {
-            pool: Arc::default(),
+            pool: Default::default(),
             kv_store_config,
-            dynamic_configs: Arc::default(),
-            store_access_lock: Arc::default(),
-            store_acquire_lock: Arc::default(),
-            store_flush_lock: Arc::default(),
+            dynamic_configs: Default::default(),
+            store_access_lock: Default::default(),
+            store_acquire_lock: Default::default(),
+            store_flush_lock: Default::default(),
             stats: Arc::default(),
         }
     }
