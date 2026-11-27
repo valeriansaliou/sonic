@@ -101,6 +101,8 @@ impl<'conf, 'db> SstWriter<'conf, 'db> {
             ),
         ] {
             if sst_writer.file_size() >= self.target_sst_file_size {
+                tracing::debug!("Rotating SST writers…");
+
                 sst_writer.finish().unwrap();
 
                 let path = Self::new_sst_path(self.kv_store_path, &mut self.seqno);
