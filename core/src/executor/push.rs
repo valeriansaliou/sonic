@@ -28,7 +28,7 @@ pub struct PushOptions {
     pub timestamp: Option<Timestamp>,
 }
 
-impl super::Executor {
+impl<'a> super::Executor<'a> {
     #[allow(clippy::too_many_arguments, reason = "We’ll refactor this someday")]
     #[tracing::instrument(
         level = "info",

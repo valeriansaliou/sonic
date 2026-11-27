@@ -10,7 +10,7 @@ use rocksdb::WriteBatch;
 use crate::Context as _;
 use crate::store::{Bucket, GenericOid, StoreItemPart};
 
-impl super::Executor {
+impl<'a> super::Executor<'a> {
     #[tracing::instrument(
         level = "info",
         skip_all, fields(?collection, ?bucket, object = ?oid),

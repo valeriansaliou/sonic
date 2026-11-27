@@ -24,7 +24,7 @@ fn setup(executor: &mut ExecutorGuard) {
 #[test]
 #[ignore = "Known issue (FIXME)"]
 fn test_collection_deindexing() {
-    let mut executor = make_test_executor(|_| {});
+    make_test_executor!(executor);
 
     setup(&mut executor);
 
@@ -38,7 +38,7 @@ fn test_collection_deindexing() {
 /// Buckets can be de-indexed.
 #[test]
 fn test_bucket_deindexing() {
-    let mut executor = make_test_executor(|_| {});
+    make_test_executor!(executor);
 
     setup(&mut executor);
 
@@ -53,7 +53,7 @@ fn test_bucket_deindexing() {
 #[test]
 #[ignore = "Known issue (FIXME)"]
 fn test_object_deindexing() {
-    let mut executor = make_test_executor(|_| {});
+    make_test_executor!(executor);
 
     setup(&mut executor);
 

@@ -11,11 +11,11 @@ macro_rules! test_ingest_then_query {
         push: $sentence:tt $([$check:ident])* $(LANG($ingest_lang:expr))?,
         query: $examples:tt $(LANG($query_lang:expr))? $(,)?
     ) => {
-        #[allow(unused_mut)]
-        let mut executor = make_test_executor(|#[allow(unused)] app_conf| {
+        make_test_executor!(executor, |app_conf| {
             $($(app_conf.normalization.$nc_field = $nc_value;)+)?
+        }, updates(fst_pool = fst_pool) {
+            $($(fst_pool.fst_repo_config.$sc_field = $sc_value;)+)?
         });
-        $($(executor.fst_pool.fst_repo_config.$sc_field = $sc_value;)+)?
 
         #[allow(unused_mut, unused_assignments)]
         let mut ingest_lang = "none"; // For logging purposes.

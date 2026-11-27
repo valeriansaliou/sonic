@@ -71,7 +71,7 @@ fn test_search_allows_typos() {
 /// See <https://github.com/valeriansaliou/sonic/issues/394>.
 #[test]
 fn test_config_typo_factor_word_lengths() {
-    let mut executor = make_test_executor(|app_conf| {
+    make_test_executor!(executor, |app_conf| {
         // 1 typo from 3 letters, 2 typos from 5 letters, never 3 typos.
         app_conf.search.typo_factor_word_lengths = vec![3, 5];
     });
@@ -109,7 +109,7 @@ fn test_config_typo_factor_word_lengths() {
 /// See <https://github.com/valeriansaliou/sonic/issues/394>.
 #[test]
 fn test_config_typo_correction_disabled() {
-    let mut executor = make_test_executor(|app_conf| {
+    make_test_executor!(executor, |app_conf| {
         app_conf.search.typo_factor_word_lengths = vec![];
     });
 

@@ -8,7 +8,7 @@
 use super::types::{QuerySearchLimit, QuerySearchOffset};
 use crate::store::{Bucket, StoreItemPart};
 
-impl super::Executor {
+impl<'a> super::Executor<'a> {
     #[tracing::instrument(
         level = "info",
         skip_all, fields(?collection, ?bucket),

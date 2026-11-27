@@ -6,7 +6,10 @@
 
 use std::sync::Arc;
 
-use sonic::store::{fst::FstStorePool, kv::KvStorePool, object::ObjectStorePool};
+use sonic::{
+    executor::DynamicConfigStore,
+    store::{fst::FstStorePool, kv::KvStorePool, object::ObjectStorePool},
+};
 
 use crate::common::LOG_LEVEL;
 
@@ -14,12 +17,12 @@ use super::config::*;
 
 /// A guard that prints the executor state when the test fails for easier
 /// debugging.
-pub struct ExecutorGuard {
-    id: String,
-    pub executor: sonic::Executor,
+pub struct ExecutorGuard<'a> {
+    pub id: String,
+    pub executor: sonic::Executor<'a>,
 }
 
-impl ExecutorGuard {
+impl<'a> ExecutorGuard<'a> {
     fn id(&self) -> String {
         if self.id.is_empty() {
             "Executor".to_owned()
@@ -35,7 +38,7 @@ impl ExecutorGuard {
     }
 }
 
-impl Drop for ExecutorGuard {
+impl<'a> Drop for ExecutorGuard<'a> {
     fn drop(&mut self) {
         let test_failed = std::thread::panicking();
 
@@ -52,47 +55,76 @@ impl Drop for ExecutorGuard {
     }
 }
 
-pub fn make_test_executor_with_id(
-    id: impl ToString,
-    update_app_conf: impl FnOnce(&mut sonic::Config),
-) -> ExecutorGuard {
-    super::init_logging();
+macro_rules! make_test_executor {
+    (
+        $executor:ident
+        $(, id = $id:expr)?
+        $(, |$app_conf:ident| $update_app_conf:block)?
+        $(, updates(
+            $(kv_pool = $kv_pool:ident $(,)?)?
+            $(fst_pool = $fst_pool:ident $(,)?)?
+            $(object_store_pool = $object_store_pool:ident $(,)?)?
+        ) $updates:block)?
+    ) => {
+        crate::common::init_logging();
 
-    let mut app_conf = make_config(&defaults_toml());
-    update_app_conf(&mut app_conf);
+        #[allow(unused_mut)]
+        let mut app_conf =
+            crate::common::config::make_config(&crate::common::config::defaults_toml());
+        $((|#[allow(unused)] $app_conf: &mut sonic::Config| $update_app_conf)(&mut app_conf);)?
 
-    // Create connection pools (does not open any connection yet)
-    let kv_pool = Arc::new(KvStorePool::new(Arc::clone(&app_conf.store.kv)));
-    let fst_pool = FstStorePool::new(Arc::clone(&app_conf.store.fst), Default::default());
-    let object_store_pool = Arc::new(ObjectStorePool::new(Arc::clone(&app_conf.store.object)));
+        // Create connection pools (does not open any connection yet)
+        #[allow(unused_mut)]
+        let mut kv_pool = sonic::store::kv::KvStorePool::new(std::sync::Arc::clone(&app_conf.store.kv));
+        #[allow(unused_mut)]
+        let mut fst_pool = sonic::store::fst::FstStorePool::new(
+            std::sync::Arc::clone(&app_conf.store.fst),
+            Default::default(),
+        );
+        #[allow(unused_mut)]
+        let mut object_store_pool = sonic::store::object::ObjectStorePool::new(std::sync::Arc::clone(
+            &app_conf.store.object,
+        ));
 
-    ExecutorGuard {
-        id: id.to_string(),
-        executor: sonic::Executor::new(
-            Arc::new(app_conf),
-            kv_pool,
-            fst_pool,
-            object_store_pool,
-            Arc::default(),
-        ),
-    }
+        $(#[allow(unused_variables)] {
+            $(let $kv_pool = &mut kv_pool;)?
+            $(let $fst_pool = &mut fst_pool;)?
+            $(let $object_store_pool = &mut object_store_pool;)?
+            $updates
+        })?
+
+        let dynamic_conf_store = sonic::executor::DynamicConfigStore::default();
+
+        #[allow(unused_mut, unused_assignments)]
+        let mut id = String::new();
+        $(id = $id.to_string();)?
+
+        #[allow(unused_mut)]
+        let mut $executor = ExecutorGuard {
+            id,
+            executor: sonic::Executor::new(
+                &app_conf,
+                &kv_pool,
+                &fst_pool,
+                &object_store_pool,
+                &dynamic_conf_store,
+            ),
+        };
+    };
 }
-
-pub fn make_test_executor(update_app_conf: impl FnOnce(&mut sonic::Config)) -> ExecutorGuard {
-    make_test_executor_with_id("", update_app_conf)
-}
+pub(crate) use make_test_executor;
 
 // MARK: - Boilerplate
 
-impl std::ops::Deref for ExecutorGuard {
-    type Target = sonic::Executor;
+impl<'a> std::ops::Deref for ExecutorGuard<'a> {
+    type Target = sonic::Executor<'a>;
 
     fn deref(&self) -> &Self::Target {
         &self.executor
     }
 }
 
-impl std::ops::DerefMut for ExecutorGuard {
+impl<'a> std::ops::DerefMut for ExecutorGuard<'a> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.executor
     }

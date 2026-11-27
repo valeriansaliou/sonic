@@ -341,7 +341,7 @@ fn find_next_text_part_boundary(s: &str) -> Option<usize> {
     None
 }
 
-impl ChannelHandle {
+impl<'a> ChannelHandle<'a> {
     #[inline]
     fn sonic_config(&self) -> &sonic::Config {
         &self.app_conf.sonic

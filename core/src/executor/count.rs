@@ -7,7 +7,7 @@
 
 use crate::store::{Bucket, GenericOid, StoreItemPart};
 
-impl super::Executor {
+impl<'a> super::Executor<'a> {
     /// Count terms in object (from KV store).
     #[tracing::instrument(
         level = "info",
@@ -78,7 +78,7 @@ impl super::Executor {
 
 // MARK: - Deprecated
 
-impl super::Executor {
+impl<'a> super::Executor<'a> {
     /// Count terms in (collection, bucket) from FST.
     #[tracing::instrument(
         level = "info",

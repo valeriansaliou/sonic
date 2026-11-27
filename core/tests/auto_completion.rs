@@ -19,7 +19,7 @@ fn test_search_auto_completion() {
     ];
 
     for (n, (message, term)) in examples.into_iter().enumerate() {
-        let mut executor = make_test_executor_with_id(n, |_| {});
+        make_test_executor!(executor, id = n);
 
         exec!(executor -> PUSH "messages" "user:1" "chat:1" message);
         exec!(executor -> TRIGGER consolidate);

@@ -47,7 +47,7 @@ struct QueryCandidate<'a> {
     is_required: bool,
 }
 
-impl super::Executor {
+impl<'a> super::Executor<'a> {
     /// Given input tokens, returns an ordered list of words to consider
     /// (with typo corrections, etc.).
     ///

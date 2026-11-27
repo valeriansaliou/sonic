@@ -33,7 +33,7 @@ use crate::common::*;
 /// [“v1.7.x - Better search results (non-breaking)”]: https://github.com/valeriansaliou/sonic/milestone/20
 #[test]
 fn test_no_implicit_and() {
-    let mut executor = make_test_executor(|app_conf| {
+    make_test_executor!(executor, |app_conf| {
         // Disable stemming to make results more predictable.
         app_conf.normalization.stemming_enabled = false;
     });
@@ -85,7 +85,7 @@ fn test_no_implicit_and() {
 /// in the expected order.
 #[test]
 fn test_no_implicit_and_with_stopwords() {
-    let mut executor = make_test_executor(|app_conf| {
+    make_test_executor!(executor, |app_conf| {
         // Disable stemming to make results more predictable.
         app_conf.normalization.stemming_enabled = false;
 
@@ -131,7 +131,7 @@ fn test_no_implicit_and_with_stopwords() {
 
 #[test]
 fn test_query_limit_with_typos() {
-    let mut executor = make_test_executor(|app_conf| {
+    make_test_executor!(executor, |app_conf| {
         // Disable stemming to make results more predictable.
         app_conf.normalization.stemming_enabled = false;
     });
@@ -172,7 +172,7 @@ fn test_query_limit_with_typos() {
 /// See <https://github.com/valeriansaliou/sonic/pull/372#discussion_r3640485488>.
 #[test]
 fn test_prefix_matches_precedence() {
-    let mut executor = make_test_executor(|app_conf| {
+    make_test_executor!(executor, |app_conf| {
         // Disable stemming to make results more predictable.
         app_conf.normalization.stemming_enabled = false;
     });
@@ -197,7 +197,7 @@ fn test_prefix_matches_precedence() {
 /// See <https://github.com/valeriansaliou/sonic/pull/378>.
 #[test]
 fn test_ranking_uses_idf() {
-    let mut executor = make_test_executor(|app_conf| {
+    make_test_executor!(executor, |app_conf| {
         // Disable stemming to make results more predictable.
         app_conf.normalization.stemming_enabled = false;
     });
@@ -226,7 +226,7 @@ fn test_ranking_uses_idf() {
 /// Ensures ranking takes into account the number of occurences of a word in a document.
 #[test]
 fn test_ranking_uses_tf() {
-    let mut executor = make_test_executor(|app_conf| {
+    make_test_executor!(executor, |app_conf| {
         // Disable stemming to make results more predictable.
         app_conf.normalization.stemming_enabled = false;
     });

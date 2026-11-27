@@ -29,13 +29,13 @@ pub enum ChannelMessageResult {
     Close,
 }
 
-impl ChannelHandle {
+impl<'a> ChannelHandle<'a> {
     pub(super) fn on_message_(
         &mut self,
         stream: &TcpStream,
         message_slice: &[u8],
         handle: fn(
-            &mut ChannelHandle,
+            &mut ChannelHandle<'a>,
             &str,
         ) -> Result<Vec<ChannelCommandResponse>, ChannelCommandError>,
     ) -> ChannelMessageResult {
@@ -191,7 +191,7 @@ impl ChannelMessage {
     }
 }
 
-impl ChannelHandle {
+impl<'a> ChannelHandle<'a> {
     pub(super) fn handle_search(
         &mut self,
         message: &str,
@@ -205,7 +205,7 @@ impl ChannelHandle {
     }
 }
 
-impl ChannelHandle {
+impl<'a> ChannelHandle<'a> {
     #[tracing::instrument(level = "debug", skip_all, fields(?message), err(level = "warn"))]
     pub(super) fn handle_ingest(
         &mut self,
@@ -227,7 +227,7 @@ impl ChannelHandle {
     }
 }
 
-impl ChannelHandle {
+impl<'a> ChannelHandle<'a> {
     pub(super) fn handle_control(
         &mut self,
         message: &str,

@@ -58,20 +58,26 @@ impl ChannelListen {
                 for stream in listener.incoming() {
                     match stream {
                         Ok(stream) => {
-                            let mut handle = ChannelHandle {
-                                app_conf: Arc::clone(&self.app_conf),
-                                executor: sonic::Executor::new(
-                                    Arc::clone(&self.app_conf.sonic),
-                                    Arc::clone(&self.kv_pool),
-                                    self.fst_pool.clone(),
-                                    Arc::clone(&self.object_store_pool),
-                                    Arc::clone(&self.dynamic_conf_store),
-                                ),
-                            };
+                            let app_conf = Arc::clone(&self.app_conf);
+                            let kv_pool = Arc::clone(&self.kv_pool);
+                            let fst_pool = self.fst_pool.clone();
+                            let object_store_pool = Arc::clone(&self.object_store_pool);
+                            let dynamic_conf_store = Arc::clone(&self.dynamic_conf_store);
 
                             thread::Builder::new()
                                 .name(THREAD_NAME_CHANNEL_CLIENT.to_string())
                                 .spawn(move || {
+                                    let mut handle = ChannelHandle {
+                                        app_conf: &app_conf,
+                                        executor: sonic::Executor::new(
+                                            &app_conf.sonic,
+                                            &kv_pool,
+                                            &fst_pool,
+                                            &object_store_pool,
+                                            &dynamic_conf_store,
+                                        ),
+                                    };
+
                                     if let Ok(peer_addr) = stream.peer_addr() {
                                         tracing::debug!("channel client connecting: {}", peer_addr);
                                     }

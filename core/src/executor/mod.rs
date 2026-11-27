@@ -33,12 +33,12 @@ pub use push::PushOptions;
 pub use query::{MatchWithSnippets, QueryOptions, QueryResult, QuerySnippetsConfig};
 pub use types::*;
 
-pub struct Executor {
-    pub app_conf: Arc<crate::Config>,
-    pub kv_pool: Arc<crate::store::kv::KvStorePool>,
-    pub fst_pool: crate::store::fst::FstStorePool,
-    pub object_store_pool: Arc<crate::store::object::ObjectStorePool>,
-    pub dynamic_conf_store: Arc<DynamicConfigStore>,
+pub struct Executor<'a> {
+    pub app_conf: &'a crate::Config,
+    pub kv_pool: &'a crate::store::kv::KvStorePool,
+    pub fst_pool: &'a crate::store::fst::FstStorePool,
+    pub object_store_pool: &'a crate::store::object::ObjectStorePool,
+    pub dynamic_conf_store: &'a DynamicConfigStore,
 
     /// When using `NEW` with `PUSH`, a new IID is automatically created.
     /// However, if the input data is larger than the allowed buffer size Sonic
@@ -52,13 +52,13 @@ pub struct Executor {
     multipart_push_context: MultipartPushContextOpt,
 }
 
-impl Executor {
+impl<'a> Executor<'a> {
     pub fn new(
-        app_conf: Arc<crate::Config>,
-        kv_pool: Arc<crate::store::kv::KvStorePool>,
-        fst_pool: crate::store::fst::FstStorePool,
-        object_store_pool: Arc<crate::store::object::ObjectStorePool>,
-        dynamic_conf_store: Arc<DynamicConfigStore>,
+        app_conf: &'a crate::Config,
+        kv_pool: &'a crate::store::kv::KvStorePool,
+        fst_pool: &'a crate::store::fst::FstStorePool,
+        object_store_pool: &'a crate::store::object::ObjectStorePool,
+        dynamic_conf_store: &'a DynamicConfigStore,
     ) -> Self {
         Self {
             app_conf,
@@ -78,7 +78,7 @@ impl Executor {
 //     }
 // }
 
-impl std::fmt::Debug for Executor {
+impl<'a> std::fmt::Debug for Executor<'a> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // NOTE: Deconstructing to future-proof this function.
         let Self {
@@ -177,7 +177,7 @@ pub trait DynamicConfig: std::fmt::Debug + std::any::Any + Send + Sync {
     );
 }
 
-impl Executor {
+impl<'a> Executor<'a> {
     #[tracing::instrument(
         level = "info",
         skip_all, fields(?collection, kv_store_id = tracing::field::Empty),

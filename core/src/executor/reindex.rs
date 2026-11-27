@@ -33,7 +33,7 @@ use crate::store::{
 
 // TODO: Factor all of this with existing KV store code.
 
-impl super::Executor {
+impl<'a> super::Executor<'a> {
     /// Sequentially runs [`sonic::Executor::reindexc`] for all collections.
     #[tracing::instrument(level = "info", skip_all)]
     pub fn reindex(&self) -> Result<usize, crate::Error> {

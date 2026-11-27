@@ -14,7 +14,7 @@ use crate::common::*;
 /// Consolidated FST stores are backed up, and can be restored.
 #[test]
 fn test_fst_backup_and_restore() {
-    let mut executor = make_test_executor(|_| {});
+    make_test_executor!(executor);
 
     exec!(executor -> PUSH "messages" "user:1" "chat:1" "Hello world");
     exec!(executor -> TRIGGER consolidate);
@@ -36,7 +36,7 @@ fn test_fst_backup_and_restore() {
         "got: {backup_files:?}"
     );
 
-    let restored_executor = make_test_executor(|_| {});
+    make_test_executor!(restored_executor);
 
     restored_executor.fst_pool.restore(&backup_path).unwrap();
 

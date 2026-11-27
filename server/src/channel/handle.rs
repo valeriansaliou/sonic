@@ -9,7 +9,6 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::result::Result;
 use std::str;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use sonic::{Context as _, Executor, Leveled as _};
@@ -19,9 +18,9 @@ use super::mode::ChannelMode;
 use super::statistics::CLIENTS_CONNECTED;
 use crate::LINE_FEED;
 
-pub struct ChannelHandle {
-    pub app_conf: Arc<crate::Config>,
-    pub executor: Executor,
+pub struct ChannelHandle<'a> {
+    pub app_conf: &'a crate::Config,
+    pub executor: Executor<'a>,
 }
 
 enum ChannelHandleError {
@@ -66,7 +65,7 @@ impl ChannelHandleError {
     }
 }
 
-impl ChannelHandle {
+impl<'a> ChannelHandle<'a> {
     pub fn client(&mut self, mut stream: TcpStream) {
         // Configure stream (non-established)
         self.configure_stream(&stream, false);

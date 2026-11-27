@@ -179,24 +179,24 @@ pub fn ingest_parallel_raw<T: Ingestable>(
     let kv_pool = Arc::new(sonic::store::kv::KvStorePool::new(Arc::clone(
         &sonic_conf.store.kv,
     )));
-    let fst_pool = sonic::store::fst::FstStorePool::new(
+    let fst_pool = Arc::new(sonic::store::fst::FstStorePool::new(
         Arc::clone(&sonic_conf.store.fst),
         sonic::store::fst::FstRepositoryConfig {
             prefix_matching_enabled: true,
             fuzzy_matching_enabled: true,
         },
-    );
+    ));
     let object_store_pool = Arc::new(sonic::store::object::ObjectStorePool::new(Arc::clone(
         &sonic_conf.store.object,
     )));
     let dynamic_conf_store = Arc::default();
 
     let global_executor = Executor::new(
-        Arc::clone(&sonic_conf),
-        kv_pool.clone(),
-        fst_pool.clone(),
-        object_store_pool.clone(),
-        Arc::clone(&dynamic_conf_store),
+        &sonic_conf,
+        &kv_pool,
+        &fst_pool,
+        &object_store_pool,
+        &dynamic_conf_store,
     );
 
     {
@@ -255,13 +255,19 @@ pub fn ingest_parallel_raw<T: Ingestable>(
         .map(|i| {
             std::thread::Builder::new().name(format!("thread-{i}")).spawn({
                 let mut articles = articles.clone();
-                let mut executor = Executor::new(Arc::clone(&sonic_conf), kv_pool.clone(), fst_pool.clone(), object_store_pool.clone(), Arc::clone(&dynamic_conf_store));
+                let sonic_conf = Arc::clone(&sonic_conf);
+                let kv_pool = Arc::clone(&kv_pool);
+                let fst_pool = Arc::clone(&fst_pool);
+                let object_store_pool = Arc::clone(&object_store_pool);
+                let dynamic_conf_store = Arc::clone(&dynamic_conf_store);
                 let preprocessor = Preprocessor::new(sonic_conf.tokenization, sonic_conf.normalization, sonic_conf.stopwords.clone(), true, true);
                 let ingested_count = Arc::clone(&ingested_count);
                 let ingested_bytes = Arc::clone(&ingested_bytes);
                 let used_buckets = Arc::clone(&used_buckets);
 
                 move || {
+                    let mut executor = Executor::new(&sonic_conf, &kv_pool, &fst_pool, &object_store_pool, &dynamic_conf_store);
+
                     let lang = Some(sonic::whatlang::Lang::Eng);
                     let push_options=  PushOptions { assume_new: push_use_new, no_index: push_no_index, ..Default::default() };
 
@@ -358,10 +364,10 @@ pub fn ingest_parallel_raw<T: Ingestable>(
     );
 
     let (compact_duration, consolidate_duration) = {
-        let compact_handle = std::thread::spawn({
-            let kv_pool = global_executor.kv_pool.clone();
-            let object_store_pool = global_executor.object_store_pool.clone();
+        let kv_pool = Arc::clone(&kv_pool);
+        let object_store_pool = Arc::clone(&object_store_pool);
 
+        let compact_handle = std::thread::spawn({
             move || {
                 tracing::info!("Compacting KV…");
 
