@@ -8,6 +8,7 @@
 
 mod common;
 
+#[allow(unused_imports)]
 use crate::common::*;
 
 #[test]
