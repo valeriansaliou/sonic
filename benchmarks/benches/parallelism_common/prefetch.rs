@@ -70,12 +70,12 @@ where
         .spawn(move || {
             let mut produce = init();
             while let Some(item) = produce() {
-                let t = std::time::Instant::now();
+                // let t = std::time::Instant::now();
                 let res = tx.send(item);
-                let waited = t.elapsed();
-                if waited > std::time::Duration::from_millis(10) {
-                    eprintln!("send blocked {waited:?}, queued={}", tx.len());
-                }
+                // let waited = t.elapsed();
+                // if waited > std::time::Duration::from_millis(10) {
+                //     eprintln!("send blocked {waited:?}, queued={}", tx.len());
+                // }
                 if res.is_err() {
                     break;
                 }
