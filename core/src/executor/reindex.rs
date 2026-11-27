@@ -87,7 +87,15 @@ impl super::Executor {
         // PERF: Reuse map across all fragments to allocate less.
         let mut fragment_terms = HashMap::new();
 
-        let kv_store = self.kv_pool.acquire(true, collection, None)?.unwrap();
+        // Lock KV pool to ensure no one else can open or read the store while
+        // we recreate it.
+        let fixme = "ensure no one else has a reference to the store";
+        let mut kv_pool_lock = self.kv_pool.write().unwrap();
+
+        (self.kv_pool).erase_collection(collection, Some(&mut kv_pool_lock))?;
+        let kv_store = (self.kv_pool)
+            .acquire(true, collection, Some(&mut kv_pool_lock))?
+            .unwrap();
 
         let (cf_options_default, cf_options_incompressible) = KvStore::cf_options(
             &self.app_conf.store.kv,
@@ -135,8 +143,6 @@ impl super::Executor {
         let fixme = "Delete previously indexed data. As-is it’s not a problem, but if one object was deleted, then the max IID is one lower, and a new PUSH appends data to an existing key which should have been deleted. Is it sufficient to delete the key range from the last written key? Think about it, but likely yes.";
 
         sst_writer.finish(&kv_store);
-
-        // let kv_store = KvStore::
 
         Ok(bucket_count)
     }
