@@ -418,20 +418,6 @@ impl<Store: GenericRocksDbStorePub> std::ops::Deref for GenericKvStorePool<Store
     }
 }
 
-impl<Store: GenericRocksDbStorePub> Clone for GenericKvStorePool<Store> {
-    fn clone(&self) -> Self {
-        Self {
-            pool: Arc::clone(&self.pool),
-            kv_store_config: Arc::clone(&self.kv_store_config),
-            dynamic_configs: Arc::clone(&self.dynamic_configs),
-            store_access_lock: Arc::clone(&self.store_access_lock),
-            store_acquire_lock: Arc::clone(&self.store_acquire_lock),
-            store_flush_lock: Arc::clone(&self.store_flush_lock),
-            stats: Arc::clone(&self.stats),
-        }
-    }
-}
-
 impl<Store: GenericRocksDbStorePub + fmt::Debug> fmt::Debug for GenericKvStorePool<Store>
 where
     Store::PoolStats: fmt::Debug,

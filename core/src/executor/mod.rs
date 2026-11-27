@@ -35,9 +35,9 @@ pub use types::*;
 
 pub struct Executor {
     pub app_conf: Arc<crate::Config>,
-    pub kv_pool: crate::store::kv::KvStorePool,
+    pub kv_pool: Arc<crate::store::kv::KvStorePool>,
     pub fst_pool: crate::store::fst::FstStorePool,
-    pub object_store_pool: crate::store::object::ObjectStorePool,
+    pub object_store_pool: Arc<crate::store::object::ObjectStorePool>,
     pub dynamic_conf_store: Arc<DynamicConfigStore>,
 
     /// When using `NEW` with `PUSH`, a new IID is automatically created.
@@ -55,9 +55,9 @@ pub struct Executor {
 impl Executor {
     pub fn new(
         app_conf: Arc<crate::Config>,
-        kv_pool: crate::store::kv::KvStorePool,
+        kv_pool: Arc<crate::store::kv::KvStorePool>,
         fst_pool: crate::store::fst::FstStorePool,
-        object_store_pool: crate::store::object::ObjectStorePool,
+        object_store_pool: Arc<crate::store::object::ObjectStorePool>,
         dynamic_conf_store: Arc<DynamicConfigStore>,
     ) -> Self {
         Self {

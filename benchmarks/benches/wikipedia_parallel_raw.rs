@@ -176,7 +176,9 @@ pub fn ingest_parallel_raw<T: Ingestable>(
     }
     let sonic_conf = read_config(Some(sonic_conf_path.to_str().unwrap())).sonic;
 
-    let kv_pool = sonic::store::kv::KvStorePool::new(Arc::clone(&sonic_conf.store.kv));
+    let kv_pool = Arc::new(sonic::store::kv::KvStorePool::new(Arc::clone(
+        &sonic_conf.store.kv,
+    )));
     let fst_pool = sonic::store::fst::FstStorePool::new(
         Arc::clone(&sonic_conf.store.fst),
         sonic::store::fst::FstRepositoryConfig {
@@ -184,8 +186,9 @@ pub fn ingest_parallel_raw<T: Ingestable>(
             fuzzy_matching_enabled: true,
         },
     );
-    let object_store_pool =
-        sonic::store::object::ObjectStorePool::new(Arc::clone(&sonic_conf.store.object));
+    let object_store_pool = Arc::new(sonic::store::object::ObjectStorePool::new(Arc::clone(
+        &sonic_conf.store.object,
+    )));
     let dynamic_conf_store = Arc::default();
 
     let global_executor = Executor::new(

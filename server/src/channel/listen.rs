@@ -21,17 +21,17 @@ use crate::THREAD_NAME_CHANNEL_CLIENT;
 #[derive(Clone)]
 pub struct ChannelListenBuilder {
     pub app_conf: Arc<crate::Config>,
-    pub kv_pool: KvStorePool,
+    pub kv_pool: Arc<KvStorePool>,
     pub fst_pool: FstStorePool,
-    pub object_store_pool: ObjectStorePool,
+    pub object_store_pool: Arc<ObjectStorePool>,
     pub dynamic_conf_store: Arc<DynamicConfigStore>,
 }
 
 pub struct ChannelListen {
     app_conf: Arc<crate::Config>,
-    kv_pool: KvStorePool,
+    kv_pool: Arc<KvStorePool>,
     fst_pool: FstStorePool,
-    object_store_pool: ObjectStorePool,
+    object_store_pool: Arc<ObjectStorePool>,
     dynamic_conf_store: Arc<DynamicConfigStore>,
 }
 
@@ -41,9 +41,9 @@ impl ChannelListenBuilder {
     pub fn build(&self) -> ChannelListen {
         ChannelListen {
             app_conf: Arc::clone(&self.app_conf),
-            kv_pool: self.kv_pool.clone(),
+            kv_pool: Arc::clone(&self.kv_pool),
             fst_pool: self.fst_pool.clone(),
-            object_store_pool: self.object_store_pool.clone(),
+            object_store_pool: Arc::clone(&self.object_store_pool),
             dynamic_conf_store: Arc::clone(&self.dynamic_conf_store),
         }
     }
@@ -62,9 +62,9 @@ impl ChannelListen {
                                 app_conf: Arc::clone(&self.app_conf),
                                 executor: sonic::Executor::new(
                                     Arc::clone(&self.app_conf.sonic),
-                                    self.kv_pool.clone(),
+                                    Arc::clone(&self.kv_pool),
                                     self.fst_pool.clone(),
-                                    self.object_store_pool.clone(),
+                                    Arc::clone(&self.object_store_pool),
                                     Arc::clone(&self.dynamic_conf_store),
                                 ),
                             };
