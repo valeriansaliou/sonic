@@ -9,9 +9,6 @@ use std::net::TcpStream;
 use std::str;
 use std::time::Instant;
 
-use sonic::Executor;
-use sonic::config::{NormalizationConfig, SearchConfig, StopwordsConfig, TokenizationConfig};
-
 use super::command::{
     COMMANDS_MODE_CONTROL, COMMANDS_MODE_INGEST, COMMANDS_MODE_SEARCH, ChannelCommandBase,
     ChannelCommandControl, ChannelCommandError, ChannelCommandIngest, ChannelCommandResponse,
@@ -20,25 +17,9 @@ use super::command::{
 use super::listen::CHANNEL_AVAILABLE;
 use super::statistics::*;
 use crate::LINE_FEED;
+use crate::channel::handle::ChannelHandle;
 
 pub struct ChannelMessage;
-
-pub struct ChannelMessageModeSearch<'this> {
-    pub executor: &'this Executor,
-    pub search_config: &'this SearchConfig,
-    pub normalization_config: &'this NormalizationConfig,
-    pub tokenization_config: &'this TokenizationConfig,
-    pub stopwords_config: &'this StopwordsConfig,
-}
-pub struct ChannelMessageModeIngest<'this> {
-    pub executor: &'this mut Executor,
-    pub normalization_config: &'this NormalizationConfig,
-    pub tokenization_config: &'this TokenizationConfig,
-    pub stopwords_config: &'this StopwordsConfig,
-}
-pub struct ChannelMessageModeControl<'this> {
-    pub executor: &'this Executor,
-}
 
 const COMMAND_ELAPSED_MILLIS_SLOW_WARN: u128 = 50;
 
@@ -48,11 +29,16 @@ pub enum ChannelMessageResult {
     Close,
 }
 
-pub trait ChannelMessageMode {
-    fn handle(&mut self, message: &str)
-    -> Result<Vec<ChannelCommandResponse>, ChannelCommandError>;
-
-    fn on(&mut self, stream: &TcpStream, message_slice: &[u8]) -> ChannelMessageResult {
+impl ChannelHandle {
+    pub(super) fn on_message_(
+        &mut self,
+        stream: &TcpStream,
+        message_slice: &[u8],
+        handle: fn(
+            &mut ChannelHandle,
+            &str,
+        ) -> Result<Vec<ChannelCommandResponse>, ChannelCommandError>,
+    ) -> ChannelMessageResult {
         let message = str::from_utf8(message_slice).unwrap_or("");
 
         tracing::trace!("Got channel message: {message}");
@@ -71,7 +57,7 @@ pub trait ChannelMessageMode {
                 vec![ChannelCommandResponse::Err(ChannelCommandError::ShuttingDown).to_args()];
         } else {
             // Handle response arguments to issued command
-            response_args_groups = match self.handle(message) {
+            response_args_groups = match handle(self, message) {
                 Ok(resp_groups) => resp_groups
                     .iter()
                     .map(|resp| match resp {
@@ -205,8 +191,8 @@ impl ChannelMessage {
     }
 }
 
-impl<'this> ChannelMessageMode for ChannelMessageModeSearch<'this> {
-    fn handle(
+impl ChannelHandle {
+    pub(super) fn handle_search(
         &mut self,
         message: &str,
     ) -> Result<Vec<ChannelCommandResponse>, ChannelCommandError> {
@@ -219,9 +205,9 @@ impl<'this> ChannelMessageMode for ChannelMessageModeSearch<'this> {
     }
 }
 
-impl<'this> ChannelMessageMode for ChannelMessageModeIngest<'this> {
+impl ChannelHandle {
     #[tracing::instrument(level = "debug", skip_all, fields(?message), err(level = "warn"))]
-    fn handle(
+    pub(super) fn handle_ingest(
         &mut self,
         message: &str,
     ) -> Result<Vec<ChannelCommandResponse>, ChannelCommandError> {
@@ -241,8 +227,8 @@ impl<'this> ChannelMessageMode for ChannelMessageModeIngest<'this> {
     }
 }
 
-impl<'this> ChannelMessageMode for ChannelMessageModeControl<'this> {
-    fn handle(
+impl ChannelHandle {
+    pub(super) fn handle_control(
         &mut self,
         message: &str,
     ) -> Result<Vec<ChannelCommandResponse>, ChannelCommandError> {

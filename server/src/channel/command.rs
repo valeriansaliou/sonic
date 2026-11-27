@@ -25,10 +25,8 @@ use sonic::executor::{
 };
 
 use super::format::unescape;
-use super::message::{
-    ChannelMessageModeControl, ChannelMessageModeIngest, ChannelMessageModeSearch,
-};
 use super::statistics::ChannelStatistics;
+use crate::channel::handle::ChannelHandle;
 #[cfg(feature = "experimental-api")]
 use crate::config::*;
 use crate::util::itertools::Itertools as _;
@@ -343,8 +341,15 @@ fn find_next_text_part_boundary(s: &str) -> Option<usize> {
     None
 }
 
+impl ChannelHandle {
+    #[inline]
+    fn sonic_config(&self) -> &sonic::Config {
+        &self.app_conf.sonic
+    }
+}
+
 impl ChannelCommandSearch {
-    pub fn dispatch_query(rest: &str, ctx: &ChannelMessageModeSearch) -> ChannelResult {
+    pub fn dispatch_query(rest: &str, ctx: &ChannelHandle) -> ChannelResult {
         let invalid_format = || {
             ChannelCommandError::InvalidFormat(
                 r#"QUERY <collection> <bucket> "<terms>" [LIMIT(<count>)]? [OFFSET(<count>)]? [LANG(<locale>)]?"#,
@@ -387,7 +392,7 @@ impl ChannelCommandSearch {
 
         // Define query parameters
         let mut query_params = QueryMetaData {
-            limit: ctx.search_config.query_limit_default,
+            limit: ctx.sonic_config().search.query_limit_default,
             offset: 0,
             lang: None,
             #[cfg(feature = "experimental-api")]
@@ -423,7 +428,7 @@ impl ChannelCommandSearch {
 
         if let Some(err) = last_meta_err {
             Err(err)
-        } else if limit < 1 || limit > ctx.search_config.query_limit_maximum {
+        } else if limit < 1 || limit > ctx.sonic_config().search.query_limit_maximum {
             Err(ChannelCommandError::PolicyReject(
                 "LIMIT out of minimum/maximum bounds",
             ))
@@ -436,9 +441,9 @@ impl ChannelCommandSearch {
             ChannelCommandBase::commit_pending_operation("QUERY", &event_id, move || {
                 let should_cleanup = TokenLexerMode::from_query_lang(&lang).should_cleanup();
                 let preprocessor = Preprocessor::new(
-                    *ctx.tokenization_config,
-                    *ctx.normalization_config,
-                    ctx.stopwords_config.clone(),
+                    ctx.sonic_config().tokenization,
+                    ctx.sonic_config().normalization,
+                    ctx.sonic_config().stopwords.clone(),
                     should_cleanup,
                     should_cleanup,
                 );
@@ -481,7 +486,7 @@ impl ChannelCommandSearch {
         }
     }
 
-    pub fn dispatch_suggest(rest: &str, ctx: &ChannelMessageModeSearch) -> ChannelResult {
+    pub fn dispatch_suggest(rest: &str, ctx: &ChannelHandle) -> ChannelResult {
         let invalid_format = || {
             ChannelCommandError::InvalidFormat(
                 r#"SUGGEST <collection> <bucket> "<word>" [LIMIT(<count>)]?"#,
@@ -519,7 +524,7 @@ impl ChannelCommandSearch {
         );
 
         // Define suggest parameters
-        let mut suggest_limit = ctx.search_config.suggest_limit_default;
+        let mut suggest_limit = ctx.sonic_config().search.suggest_limit_default;
 
         // Parse meta parts (meta comes after text; extract meta parts second)
         let mut last_meta_err = None;
@@ -536,7 +541,9 @@ impl ChannelCommandSearch {
 
         if let Some(err) = last_meta_err {
             Err(err)
-        } else if suggest_limit < 1 || suggest_limit > ctx.search_config.suggest_limit_maximum {
+        } else if suggest_limit < 1
+            || suggest_limit > ctx.sonic_config().search.suggest_limit_maximum
+        {
             Err(ChannelCommandError::PolicyReject(
                 "LIMIT out of minimum/maximum bounds",
             ))
@@ -548,9 +555,9 @@ impl ChannelCommandSearch {
             // Commit 'suggest' query
             ChannelCommandBase::commit_pending_operation("SUGGEST", &event_id, move || {
                 let preprocessor = Preprocessor::new(
-                    *ctx.tokenization_config,
-                    *ctx.normalization_config,
-                    ctx.stopwords_config.clone(),
+                    ctx.sonic_config().tokenization,
+                    ctx.sonic_config().normalization,
+                    ctx.sonic_config().stopwords.clone(),
                     false,
                     false,
                 );
@@ -563,7 +570,7 @@ impl ChannelCommandSearch {
         }
     }
 
-    pub fn dispatch_list(rest: &str, ctx: &ChannelMessageModeSearch) -> ChannelResult {
+    pub fn dispatch_list(rest: &str, ctx: &ChannelHandle) -> ChannelResult {
         let mut parts = rest.split_ascii_whitespace();
 
         match (parts.next(), parts.next()) {
@@ -578,7 +585,8 @@ impl ChannelCommandSearch {
                 );
 
                 // Define list parameters
-                let (mut list_limit, mut list_offset) = (ctx.search_config.list_limit_default, 0);
+                let (mut list_limit, mut list_offset) =
+                    (ctx.sonic_config().search.list_limit_default, 0);
 
                 // Parse meta parts (meta comes last; extract meta parts second)
                 let mut last_meta_err = None;
@@ -597,7 +605,9 @@ impl ChannelCommandSearch {
 
                 if let Some(err) = last_meta_err {
                     Err(err)
-                } else if list_limit < 1 || list_limit > ctx.search_config.list_limit_maximum {
+                } else if list_limit < 1
+                    || list_limit > ctx.sonic_config().search.list_limit_maximum
+                {
                     Err(ChannelCommandError::PolicyReject(
                         "LIMIT out of minimum/maximum bounds",
                     ))
@@ -622,7 +632,7 @@ impl ChannelCommandSearch {
         }
     }
 
-    pub fn dispatch_help(rest: &str, _ctx: &ChannelMessageModeSearch) -> ChannelResult {
+    pub fn dispatch_help(rest: &str, _ctx: &ChannelHandle) -> ChannelResult {
         ChannelCommandBase::generic_dispatch_help(rest, &*MANUAL_MODE_SEARCH)
     }
 
@@ -781,7 +791,7 @@ impl ChannelCommandSearch {
 }
 
 impl ChannelCommandIngest {
-    pub fn dispatch_push(rest: &str, ctx: &mut ChannelMessageModeIngest) -> ChannelResult {
+    pub fn dispatch_push(rest: &str, ctx: &mut ChannelHandle) -> ChannelResult {
         let invalid_format = || {
             ChannelCommandError::InvalidFormat(
                 r#"PUSH <collection> <bucket> <object>[ <fragment>]? "<text>" [LANG(<locale>)]?"#,
@@ -854,9 +864,9 @@ impl ChannelCommandIngest {
         ChannelCommandBase::commit_ok_operation(move || {
             let should_cleanup = TokenLexerMode::from_query_lang(&push_lang).should_cleanup();
             let preprocessor = Preprocessor::new(
-                *ctx.tokenization_config,
-                *ctx.normalization_config,
-                ctx.stopwords_config.clone(),
+                ctx.sonic_config().tokenization,
+                ctx.sonic_config().normalization,
+                ctx.sonic_config().stopwords.clone(),
                 should_cleanup,
                 should_cleanup,
             );
@@ -875,11 +885,11 @@ impl ChannelCommandIngest {
         })
     }
 
-    pub fn dispatch_pop(_rest: &str, _ctx: &ChannelMessageModeIngest) -> ChannelResult {
+    pub fn dispatch_pop(_rest: &str, _ctx: &ChannelHandle) -> ChannelResult {
         Err(ChannelCommandError::Unsupported)
     }
 
-    pub fn dispatch_count(rest: &str, ctx: &ChannelMessageModeIngest) -> ChannelResult {
+    pub fn dispatch_count(rest: &str, ctx: &ChannelHandle) -> ChannelResult {
         let mut parts = rest.split_ascii_whitespace();
 
         match (parts.next(), parts.next(), parts.next(), parts.next()) {
@@ -935,7 +945,7 @@ impl ChannelCommandIngest {
         }
     }
 
-    pub fn dispatch_countc(rest: &str, ctx: &ChannelMessageModeIngest) -> ChannelResult {
+    pub fn dispatch_countc(rest: &str, ctx: &ChannelHandle) -> ChannelResult {
         let mut parts = rest.split_ascii_whitespace();
 
         match (parts.next(), parts.next()) {
@@ -956,7 +966,7 @@ impl ChannelCommandIngest {
         }
     }
 
-    pub fn dispatch_countb(rest: &str, ctx: &ChannelMessageModeIngest) -> ChannelResult {
+    pub fn dispatch_countb(rest: &str, ctx: &ChannelHandle) -> ChannelResult {
         let mut parts = rest.split_ascii_whitespace();
 
         match (parts.next(), parts.next(), parts.next()) {
@@ -979,7 +989,7 @@ impl ChannelCommandIngest {
         }
     }
 
-    pub fn dispatch_counto(rest: &str, ctx: &ChannelMessageModeIngest) -> ChannelResult {
+    pub fn dispatch_counto(rest: &str, ctx: &ChannelHandle) -> ChannelResult {
         let mut parts = rest.split_ascii_whitespace();
 
         match (parts.next(), parts.next(), parts.next(), parts.next()) {
@@ -1009,7 +1019,7 @@ impl ChannelCommandIngest {
         }
     }
 
-    pub fn dispatch_flushc(rest: &str, ctx: &ChannelMessageModeIngest) -> ChannelResult {
+    pub fn dispatch_flushc(rest: &str, ctx: &ChannelHandle) -> ChannelResult {
         let mut parts = rest.split_ascii_whitespace();
 
         match (parts.next(), parts.next()) {
@@ -1030,7 +1040,7 @@ impl ChannelCommandIngest {
         }
     }
 
-    pub fn dispatch_flushb(rest: &str, ctx: &ChannelMessageModeIngest) -> ChannelResult {
+    pub fn dispatch_flushb(rest: &str, ctx: &ChannelHandle) -> ChannelResult {
         let mut parts = rest.split_ascii_whitespace();
 
         match (parts.next(), parts.next(), parts.next()) {
@@ -1053,7 +1063,7 @@ impl ChannelCommandIngest {
         }
     }
 
-    pub fn dispatch_flusho(rest: &str, ctx: &ChannelMessageModeIngest) -> ChannelResult {
+    pub fn dispatch_flusho(rest: &str, ctx: &ChannelHandle) -> ChannelResult {
         let mut parts = rest.split_ascii_whitespace();
 
         match (parts.next(), parts.next(), parts.next(), parts.next()) {
@@ -1083,7 +1093,7 @@ impl ChannelCommandIngest {
         }
     }
 
-    pub fn dispatch_flushf(rest: &str, ctx: &ChannelMessageModeIngest) -> ChannelResult {
+    pub fn dispatch_flushf(rest: &str, ctx: &ChannelHandle) -> ChannelResult {
         let mut parts = rest.split_ascii_whitespace();
 
         match (
@@ -1120,7 +1130,7 @@ impl ChannelCommandIngest {
         }
     }
 
-    pub fn dispatch_help(rest: &str, _ctx: &ChannelMessageModeIngest) -> ChannelResult {
+    pub fn dispatch_help(rest: &str, _ctx: &ChannelHandle) -> ChannelResult {
         ChannelCommandBase::generic_dispatch_help(rest, &*MANUAL_MODE_INGEST)
     }
 
@@ -1211,7 +1221,7 @@ impl ChannelCommandIngest {
 }
 
 impl ChannelCommandControl {
-    pub fn dispatch_trigger(rest: &str, ctx: &ChannelMessageModeControl) -> ChannelResult {
+    pub fn dispatch_trigger(rest: &str, ctx: &ChannelHandle) -> ChannelResult {
         let mut parts = rest.split_ascii_whitespace();
 
         match (parts.next(), parts.next(), parts.next()) {
@@ -1349,7 +1359,7 @@ impl ChannelCommandControl {
         }
     }
 
-    pub fn dispatch_info(rest: &str, ctx: &ChannelMessageModeControl) -> ChannelResult {
+    pub fn dispatch_info(rest: &str, ctx: &ChannelHandle) -> ChannelResult {
         if rest.is_empty() {
             let ChannelStatistics {
                 uptime,
@@ -1376,7 +1386,7 @@ impl ChannelCommandControl {
     }
 
     #[cfg(feature = "experimental-api")]
-    pub fn dispatch_info_reset(rest: &str, ctx: &ChannelMessageModeControl) -> ChannelResult {
+    pub fn dispatch_info_reset(rest: &str, ctx: &ChannelHandle) -> ChannelResult {
         let mut parts = rest.split_ascii_whitespace();
 
         match parts.next() {
@@ -1390,7 +1400,7 @@ impl ChannelCommandControl {
     }
 
     #[cfg(feature = "experimental-api")]
-    pub fn dispatch_config(rest: &str, ctx: &ChannelMessageModeControl) -> ChannelResult {
+    pub fn dispatch_config(rest: &str, ctx: &ChannelHandle) -> ChannelResult {
         const FORMAT: &str = "CONFIG <collection> (SET <key=value>...|RESET [key]...)";
 
         let mut parts = rest.split_ascii_whitespace();
@@ -1415,7 +1425,7 @@ impl ChannelCommandControl {
     }
 
     #[cfg(feature = "experimental-api")]
-    pub fn dispatch_reindex(rest: &str, ctx: &ChannelMessageModeControl) -> ChannelResult {
+    pub fn dispatch_reindex(rest: &str, ctx: &ChannelHandle) -> ChannelResult {
         const FORMAT: &str = "REINDEX[ <collection>[ <bucket>[ <object>[ <fragment>]?]?]?]?";
 
         tracing::trace!("dispatching reindex command");
@@ -1452,7 +1462,7 @@ impl ChannelCommandControl {
         }
     }
 
-    pub fn dispatch_help(rest: &str, _ctx: &ChannelMessageModeControl) -> ChannelResult {
+    pub fn dispatch_help(rest: &str, _ctx: &ChannelHandle) -> ChannelResult {
         ChannelCommandBase::generic_dispatch_help(rest, &*MANUAL_MODE_CONTROL)
     }
 }
@@ -1461,7 +1471,7 @@ impl ChannelCommandControl {
 // TODO: Use proper parsing to add support for quoted values (with spaces).
 fn config_set(
     parts: SplitAsciiWhitespace,
-    ctx: &ChannelMessageModeControl,
+    ctx: &ChannelHandle,
     collection: sonic::store::StoreItemPart,
 ) -> ChannelResult {
     use sonic::Context as _;
@@ -1590,7 +1600,7 @@ fn config_set(
 #[cfg(feature = "experimental-api")]
 fn config_reset(
     parts: SplitAsciiWhitespace,
-    ctx: &ChannelMessageModeControl,
+    ctx: &ChannelHandle,
     collection: sonic::store::StoreItemPart,
 ) -> ChannelResult {
     use sonic::Context as _;

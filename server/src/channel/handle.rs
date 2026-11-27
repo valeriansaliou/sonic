@@ -14,10 +14,7 @@ use std::time::{Duration, Instant};
 
 use sonic::{Context as _, Executor, Leveled as _};
 
-use super::message::{
-    ChannelMessageModeControl, ChannelMessageModeIngest, ChannelMessageModeSearch,
-    ChannelMessageResult,
-};
+use super::message::ChannelMessageResult;
 use super::mode::ChannelMode;
 use super::statistics::CLIENTS_CONNECTED;
 use crate::LINE_FEED;
@@ -307,28 +304,10 @@ impl ChannelHandle {
         stream: &TcpStream,
         message_slice: &[u8],
     ) -> ChannelMessageResult {
-        use crate::channel::message::ChannelMessageMode as _;
-
         match mode {
-            ChannelMode::Search => ChannelMessageModeSearch {
-                executor: &self.executor,
-                search_config: &self.app_conf.sonic.search,
-                normalization_config: &self.app_conf.sonic.normalization,
-                tokenization_config: &self.app_conf.sonic.tokenization,
-                stopwords_config: &self.app_conf.sonic.stopwords,
-            }
-            .on(stream, message_slice),
-            ChannelMode::Ingest => ChannelMessageModeIngest {
-                executor: &mut self.executor,
-                normalization_config: &self.app_conf.sonic.normalization,
-                tokenization_config: &self.app_conf.sonic.tokenization,
-                stopwords_config: &self.app_conf.sonic.stopwords,
-            }
-            .on(stream, message_slice),
-            ChannelMode::Control => ChannelMessageModeControl {
-                executor: &self.executor,
-            }
-            .on(stream, message_slice),
+            ChannelMode::Search => self.on_message_(stream, message_slice, Self::handle_search),
+            ChannelMode::Ingest => self.on_message_(stream, message_slice, Self::handle_ingest),
+            ChannelMode::Control => self.on_message_(stream, message_slice, Self::handle_control),
         }
     }
 }
