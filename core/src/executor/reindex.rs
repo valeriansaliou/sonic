@@ -27,8 +27,8 @@ use crate::store::kv::{IidToTermsEntry, KvStore, KvStoreId, TermToIidsEntry, Tim
 use crate::store::object::keys::{extract_bucket, extract_fragment_oid, extract_object_oid};
 use crate::store::object::{FragmentMetadata, ObjectStore};
 use crate::store::{
-    Bucket, BucketOwned, CollectionHash, GenericIid, GenericOid, GenericOidOwned, IidIncr,
-    StoreItemPart, StoreTermHash,
+    Bucket, BucketOwned, CollectionHash, GenericIid, GenericOid, GenericOidOwned,
+    GenericRocksDbStoreExt as _, IidIncr, StoreItemPart, StoreTermHash,
 };
 
 // TODO: Factor all of this with existing KV store code.
@@ -47,22 +47,19 @@ impl<'a> super::Executor<'a> {
     pub fn reindexc(&self, collection: StoreItemPart) -> Result<usize, crate::Error> {
         let _object_read_guard = self.object_store_pool.lock_read_access();
 
-        let object_store = (self.object_store_pool.acquire(true, collection, None))?
+        let locked_object_store = (self.object_store_pool.acquire(true, collection, None))?
             .context("Object store does not exist, but it should have been created")?;
 
-        // Lock the Object store to prevent parallel reindexing.
-        // FIXME: Concurrency issues can still happen, as not every code path
-        //   will check for this lock. Ideally we should have more safety around
-        //   this (e.g. leveraging lifetimes), but the current architecture
-        //   doesn’t make it easy.
-        let _lock = object_store.lock.write().unwrap();
+        // Lock the Object store to prevent concurrent reindexing.
+        // FIXME: If another request acquires read locks in a different order,
+        //   we might end up in a dead lock situation. Find a way to mitigate this.
+        let object_store = locked_object_store.write().unwrap();
 
         let collection_hash = CollectionHash::from_part(collection);
 
         {
             // let start = std::time::Instant::now();
-            self.object_store_pool
-                .flush(true, |c| *c == collection_hash);
+            object_store.flush().unwrap();
             // eprintln!("Flush took {:.3?}", start.elapsed());
         }
 
@@ -87,15 +84,19 @@ impl<'a> super::Executor<'a> {
         // PERF: Reuse map across all fragments to allocate less.
         let mut fragment_terms = HashMap::new();
 
-        // Lock KV pool to ensure no one else can open or read the store while
-        // we recreate it.
-        let fixme = "ensure no one else has a reference to the store";
         let mut kv_pool_lock = self.kv_pool.write().unwrap();
 
         (self.kv_pool).erase_collection(collection, Some(&mut kv_pool_lock))?;
-        let kv_store = (self.kv_pool)
+        let locked_kv_store = (self.kv_pool)
             .acquire(true, collection, Some(&mut kv_pool_lock))?
             .unwrap();
+
+        // Lock KV store to ensure no one else can open or read the store while
+        // we recreate it.
+        let kv_store = locked_kv_store.write().unwrap();
+
+        // Free the KV pool lock so other collections can be used while we reindex this one.
+        drop(kv_pool_lock);
 
         let (cf_options_default, cf_options_incompressible) = KvStore::cf_options(
             &self.app_conf.store.kv,
@@ -233,7 +234,8 @@ fn index_bucket(
     {
         let todo = "Delete existing FST";
 
-        let fst_store = fst_pool.acquire(collection_hash, bucket).unwrap();
+        let locked_fst_store = fst_pool.acquire(collection_hash, bucket).unwrap();
+        let fst_store = locked_fst_store.write().unwrap();
         let fst_repo = fst_store.to_repository();
 
         fst_repo.set_pending(bucket_terms.drain(..));
