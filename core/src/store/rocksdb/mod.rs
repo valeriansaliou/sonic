@@ -170,6 +170,17 @@ pub(super) trait GenericRocksDbStore: GenericStore + GenericRocksDbStorePub {
     }
 }
 
+pub(crate) trait GenericRocksDbStoreExt {
+    fn flush(&self) -> Result<(), crate::Error>;
+}
+
+impl<Store: GenericRocksDbStore> GenericRocksDbStoreExt for Store {
+    #[inline]
+    fn flush(&self) -> Result<(), crate::Error> {
+        GenericRocksDbStore::flush(self)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct RocksDbWriteOptionsBuilder {
     pub is_wal_enabled: bool,

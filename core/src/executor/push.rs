@@ -144,8 +144,11 @@ impl<'a> super::Executor<'a> {
         {
             let _object_read_guard = self.object_store_pool.lock_read_access();
 
-            let object_store = (self.object_store_pool.acquire(true, collection, None))?
+            let locked_object_store = (self.object_store_pool.acquire(true, collection, None))?
                 .context("Object store does not exist, but it should have been created")?;
+
+            // Acquire a read lock to prevent concurrent store erasure.
+            let object_store = locked_object_store.read().unwrap();
 
             let object_repo = object_store.to_repository(bucket);
 
@@ -200,9 +203,15 @@ impl<'a> super::Executor<'a> {
         let _kv_read_guard = self.kv_pool.lock_read_access();
         let _fst_read_guard = self.fst_pool.lock_read_access();
 
-        let kv_store = (self.kv_pool.acquire(true, collection, None))?
+        let locked_kv_store = (self.kv_pool.acquire(true, collection, None))?
             .context("KV store does not exist, but it should have been created")?;
-        let fst_store = self.fst_pool.acquire(collection, bucket)?;
+        let locked_fst_store = self.fst_pool.acquire(collection, bucket)?;
+
+        // Acquire read locks to prevent concurrent store erasure.
+        // NOTE: Locks must be acquired in the same order in all code paths,
+        //   otherwise dead locks could happen.
+        let kv_store = locked_kv_store.read().unwrap();
+        let fst_store = locked_fst_store.read().unwrap();
 
         let kv_repo = kv_store.to_repository_read_write(bucket);
         let fst_repo = fst_store.to_repository();

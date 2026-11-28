@@ -2951,6 +2951,7 @@ dependencies = [
  "anyhow",
  "caseless",
  "config",
+ "crossbeam-utils",
  "fst",
  "fst-levenshtein",
  "fst-regex",

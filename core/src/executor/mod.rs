@@ -12,8 +12,6 @@ use crate::store::kv::{KvStoreId, Timestamp};
 use crate::store::{AsCollectionHash, GenericIid, GenericOid, GenericOidOwned, StoreItemPart};
 use crate::util::hash::NoopU32HasherBuilder;
 
-#[macro_use]
-mod macros;
 mod types;
 
 mod count;

@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Instant;
 use std::{fmt, fs};
 
+use crossbeam_utils::sync::ShardedLock;
 use hashbrown::{DefaultHashBuilder, HashMap};
 
 use crate::Context as _;
@@ -27,7 +28,7 @@ pub type KvStoreId = CollectionHash;
 // NOTE: This type cannot be generic over a lifetime as spawning threads would
 //   force it to be `'static`.
 pub struct GenericKvStorePool<Store: GenericRocksDbStorePub> {
-    pool: RwLock<HashMap<KvStoreId, Arc<Store>>>,
+    pool: RwLock<HashMap<KvStoreId, Arc<ShardedLock<Store>>>>,
     pub(super) kv_store_config: Arc<crate::config::KvStoreConfig>,
     pub(crate) dynamic_configs: RwLock<HashMap<KvStoreId, Arc<dyn DynamicConfig>>>,
     pub(super) store_access_lock: RwLock<()>,
@@ -91,10 +92,12 @@ impl<Store: GenericRocksDbStore> GenericStorePool for GenericKvStorePool<Store> 
         let kv_store = (self.acquire(false, collection, None))
             .context("Failed opening store for bucket erasure")?;
 
-        let Some(kv_store) = kv_store else {
+        let Some(locked_store) = kv_store else {
             tracing::debug!("Store does not exist, consider bucket already erased");
             return Ok(0);
         };
+
+        let kv_store = locked_store.read().unwrap();
 
         // Important: acquire bucket store write lock
         let _write_guard = kv_store.lock().write().unwrap();
@@ -117,6 +120,8 @@ impl<Store: GenericRocksDbStore> GenericKvStorePool<Store> {
     // TODO(refactor): Replace `create_if_missing` and `override_options` by a
     //   struct. I(@RemiBardon) had suggested adding `bypass_cache: bool` before,
     //   but I don’t remember why.
+    // TODO(refactor): Make an Entry-style API instead of passing `create_if_missing`.
+    #[allow(clippy::type_complexity, reason = "We can’t really avoid it")]
     #[tracing::instrument(
         level = "debug",
         skip_all, fields(store = %Self::kind(), store_id = tracing::field::Empty),
@@ -125,8 +130,10 @@ impl<Store: GenericRocksDbStore> GenericKvStorePool<Store> {
         &'a self,
         create_if_missing: bool,
         collection: StoreItemPart,
-        write_guard: Option<&mut RwLockWriteGuard<'a, HashMap<KvStoreId, Arc<Store>>>>,
-    ) -> Result<Option<Arc<Store>>, crate::Error> {
+        write_guard: Option<&mut RwLockWriteGuard<'a, HashMap<KvStoreId, Arc<ShardedLock<Store>>>>>,
+    ) -> Result<Option<Arc<ShardedLock<Store>>>, crate::Error> {
+        use hashbrown::hash_map::Entry;
+
         let store_id = KvStoreId::from_part(collection);
 
         tracing::Span::current().record("store_id", tracing::field::display(&store_id));
@@ -136,22 +143,25 @@ impl<Store: GenericRocksDbStore> GenericKvStorePool<Store> {
         let _acquire = self.store_acquire_lock.lock().unwrap();
 
         // Return cached value if store is already open.
-        match write_guard {
-            Some(ref store_pool_write) => {
-                if let Some(store_kv) = store_pool_write.get(&store_id) {
-                    return Self::proceed_acquire_cache(store_kv).map(Some);
+        let vacant_entry = match write_guard {
+            Some(store_pool_write) => match store_pool_write.entry(store_id) {
+                Entry::Occupied(entry) => {
+                    return Ok(Some(Self::proceed_acquire_cache(entry.get())));
                 }
-            }
+                Entry::Vacant(entry) => Some(entry),
+            },
             None => {
                 let store_pool_read = self.pool.read().unwrap();
 
                 if let Some(store_kv) = store_pool_read.get(&store_id) {
-                    return Self::proceed_acquire_cache(store_kv).map(Some);
+                    return Ok(Some(Self::proceed_acquire_cache(store_kv)));
                 }
+
+                None
             }
         };
 
-        tracing::trace!("Store not in pool, opening it…");
+        tracing::trace!("Store not in pool");
 
         // Check if can open database?
         let can_open_db = create_if_missing || self.kv_store_config.store_path(&store_id).exists();
@@ -162,9 +172,25 @@ impl<Store: GenericRocksDbStore> GenericKvStorePool<Store> {
             return Ok(None);
         }
 
-        // Open KV database.
-        self.proceed_acquire_open(store_id, |pool, store_id| pool.build(store_id), write_guard)
-            .map(Some)
+        let open = |entry| {
+            match entry {
+                Entry::Occupied(entry) => Ok(Some(Self::proceed_acquire_cache(entry.get()))),
+                Entry::Vacant(entry) => {
+                    tracing::trace!("Opening store…");
+
+                    // Open KV database.
+                    self.proceed_acquire_open(|pool, store_id| pool.build(store_id), entry)
+                        .map(Some)
+                }
+            }
+        };
+
+        match vacant_entry {
+            Some(vacant_entry) => open(Entry::Vacant(vacant_entry)),
+            // NOTE: Someone might have inserted an entry concurrently,
+            //   we must check again using a write lock.
+            None => open(self.pool.write().unwrap().entry(store_id)),
+        }
     }
 
     #[tracing::instrument(
@@ -192,10 +218,11 @@ impl<Store: GenericRocksDbStore> GenericKvStorePool<Store> {
         ))
     }
 
+    #[allow(clippy::type_complexity, reason = "We can’t really avoid it")]
     pub fn close<'a>(
         &'a self,
         store_id: KvStoreId,
-        write_guard: Option<&mut RwLockWriteGuard<'a, HashMap<KvStoreId, Arc<Store>>>>,
+        write_guard: Option<&mut RwLockWriteGuard<'a, HashMap<KvStoreId, Arc<ShardedLock<Store>>>>>,
     ) {
         tracing::debug!("Closing {} store {store_id}", Self::kind());
 
@@ -231,7 +258,9 @@ impl<Store: GenericRocksDbStore> GenericKvStorePool<Store> {
 
         let store_pool_read = self.pool.read().unwrap();
 
-        for (store_id, store) in store_pool_read.iter().filter(|(k, _)| filter(k)) {
+        for (store_id, locked_store) in store_pool_read.iter().filter(|(k, _)| filter(k)) {
+            let store = locked_store.read().unwrap();
+
             let not_flushed_for = store.last_flushed().read().unwrap().elapsed();
 
             if force
@@ -266,8 +295,10 @@ impl<Store: GenericRocksDbStore> GenericKvStorePool<Store> {
         for store_id in keys_flush.iter() {
             let pool_guard = self.pool.read().unwrap();
 
-            if let Some(store) = pool_guard.get(store_id) {
+            if let Some(locked_store) = pool_guard.get(store_id) {
                 tracing::trace!("Store {store_id} flush started");
+
+                let store = locked_store.read().unwrap();
 
                 if let Err(error) = store.flush() {
                     crate::log!(error.context(format!("Store {store_id} flush failed")));
@@ -325,13 +356,15 @@ impl<Store: GenericRocksDbStore> GenericKvStorePool<Store> {
         for store_id in store_ids.iter() {
             let pool_guard = self.pool.write().unwrap();
 
-            let Some(store) = pool_guard.get(store_id).map(Arc::clone) else {
+            let Some(locked_store) = pool_guard.get(store_id).map(Arc::clone) else {
                 tracing::warn!("Cannot compact {store_id}: no open connection");
                 continue;
             };
 
             // Early release the lock.
             drop(pool_guard);
+
+            let store = locked_store.read().unwrap();
 
             // Compact whole range of keys (we can hardly predict the range here).
             store.database().compact_range::<&[u8], &[u8]>(None, None);
@@ -366,6 +399,7 @@ impl<Store: GenericRocksDbStore> GenericKvStorePool<Store> {
             .context("KV erasure failed")
     }
 
+    #[allow(clippy::type_complexity, reason = "We can’t really avoid it")]
     #[tracing::instrument(
         level = "debug",
         skip_all, fields(store = %Self::kind(), ?collection, collection_path = tracing::field::Empty),
@@ -373,7 +407,7 @@ impl<Store: GenericRocksDbStore> GenericKvStorePool<Store> {
     pub fn erase_collection<'a>(
         &'a self,
         collection: StoreItemPart,
-        write_guard: Option<&mut RwLockWriteGuard<'a, HashMap<KvStoreId, Arc<Store>>>>,
+        write_guard: Option<&mut RwLockWriteGuard<'a, HashMap<KvStoreId, Arc<ShardedLock<Store>>>>>,
     ) -> Result<u32, crate::Error> {
         let store_id = KvStoreId::from_part(collection);
         let collection_path = self.kv_store_config.store_path(&store_id);
@@ -411,7 +445,7 @@ impl crate::config::KvStoreConfig {
 // MARK: - Boilerplate
 
 impl<Store: GenericRocksDbStorePub> std::ops::Deref for GenericKvStorePool<Store> {
-    type Target = RwLock<HashMap<KvStoreId, Arc<Store>>>;
+    type Target = RwLock<HashMap<KvStoreId, Arc<ShardedLock<Store>>>>;
 
     fn deref(&self) -> &Self::Target {
         &self.pool

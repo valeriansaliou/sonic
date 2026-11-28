@@ -1205,10 +1205,11 @@ mod tests {
         let kv_store_config = test_kv_store_config();
         let kv_pool = KvStorePool::new(kv_store_config);
 
-        let store = kv_pool
+        let locked_store = kv_pool
             .acquire(true, "c:test:3".into(), None)
             .unwrap()
             .unwrap();
+        let store = locked_store.read().unwrap();
         let action = store.to_repository_read_write("b:test:3".into());
 
         assert_eq!(

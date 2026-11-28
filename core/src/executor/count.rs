@@ -23,13 +23,13 @@ impl<'a> super::Executor<'a> {
         //   prevents the database from being erased while using it in this block.
         let _kv_read_guard = self.kv_pool.lock_read_access();
 
-        let Some(kv_store) = self.kv_pool.acquire(false, collection, None)? else {
+        let Some(locked_kv_store) = self.kv_pool.acquire(false, collection, None)? else {
             tracing::debug!("collection store does not exist, consider bucket empty.");
             return Ok(0);
         };
 
-        // Important: acquire bucket store read lock
-        executor_kv_lock_read!(kv_store);
+        // Acquire a read lock to prevent concurrent store erasure.
+        let kv_store = locked_kv_store.read().unwrap();
 
         let kv_repo = kv_store.to_repository_read_only(bucket);
 
@@ -52,10 +52,13 @@ impl<'a> super::Executor<'a> {
         skip_all, fields(?collection, ?bucket),
     )]
     pub fn countb(&self, collection: StoreItemPart, bucket: Bucket) -> Result<u64, crate::Error> {
-        let Some(kv_store) = self.kv_pool.acquire(false, collection, None)? else {
+        let Some(locked_kv_store) = self.kv_pool.acquire(false, collection, None)? else {
             tracing::debug!("Collection store does not exist, consider bucket empty.");
             return Ok(0);
         };
+
+        // Acquire a read lock to prevent concurrent store erasure.
+        let kv_store = locked_kv_store.read().unwrap();
 
         let kv_repo = kv_store.to_repository_read_only(bucket);
 
@@ -93,7 +96,10 @@ impl<'a> super::Executor<'a> {
         //   prevents the graph from being erased while using it in this block.
         let _fst_read_guard = self.fst_pool.lock_read_access();
 
-        let fst_store = self.fst_pool.acquire(collection, bucket)?;
+        let locked_fst_store = self.fst_pool.acquire(collection, bucket)?;
+
+        // Acquire a read lock to prevent concurrent store erasure.
+        let fst_store = locked_fst_store.read().unwrap();
 
         let fst_repo = fst_store.to_repository();
 

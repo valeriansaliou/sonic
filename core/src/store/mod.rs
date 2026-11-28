@@ -12,4 +12,5 @@ pub mod object;
 pub mod rocksdb;
 mod types;
 
+pub(crate) use self::rocksdb::GenericRocksDbStoreExt;
 pub use self::types::*;

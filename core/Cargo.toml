@@ -45,6 +45,7 @@ lindera-dictionary = { optional = true, version = "0.31", default-features = fal
 lindera-tokenizer = { optional = true, version = "0.31", default-features = false, features = ["unidic"] }
 snowball = { package = "waken_snowball", optional = true, version = "0.1", default-features = false }
 zerocopy = { version = "=0.8.63", default-features = false, features = ["derive", "std"] }
+crossbeam-utils = { version = "0.8", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 config = { version = "0.15", default-features = false, features = ["toml"] }

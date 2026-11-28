@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Instant;
 use std::{fmt, fs};
 
+use crossbeam_utils::sync::ShardedLock;
 use hashbrown::{DefaultHashBuilder, HashMap};
 
 use crate::Context as _;
@@ -29,7 +30,7 @@ pub struct FstStorePool {
     pub(super) fst_store_config: Arc<crate::config::FstStoreConfig>,
     // NOTE: This shouldn’t be here, but until a big rewrite let’s not care.
     pub fst_repo_config: FstRepositoryConfig,
-    graph_pool: Arc<RwLock<HashMap<FstStoreId, Arc<FstStore>>>>,
+    graph_pool: Arc<RwLock<HashMap<FstStoreId, Arc<ShardedLock<FstStore>>>>>,
     graph_acquire_lock: Arc<Mutex<()>>,
     graph_rebuild_lock: Arc<Mutex<()>>,
     pub(super) graph_access_lock: Arc<RwLock<()>>,
@@ -57,7 +58,10 @@ impl FstStorePool {
 
         let open_count = pool.len();
         let consolidate_count = (pool.values())
-            .filter(|store| store.should_consolidate.load(atomic::Ordering::Acquire))
+            .filter(|locked_store| {
+                let store = locked_store.read().unwrap();
+                store.should_consolidate.load(atomic::Ordering::Acquire)
+            })
             .count();
 
         (open_count, consolidate_count)
@@ -198,7 +202,9 @@ impl FstStorePool {
         &self,
         collection: impl Into<CollectionHash>,
         bucket: Bucket,
-    ) -> Result<Arc<FstStore>, crate::Error> {
+    ) -> Result<Arc<ShardedLock<FstStore>>, crate::Error> {
+        use hashbrown::hash_map::Entry;
+
         let store_id = FstStoreId::new(collection, bucket);
 
         tracing::Span::current().record("store_id", tracing::field::display(&store_id));
@@ -211,7 +217,7 @@ impl FstStorePool {
         let graph_pool_read = self.graph_pool.read().unwrap();
 
         if let Some(store_fst) = graph_pool_read.get(&store_id) {
-            Self::proceed_acquire_cache(store_fst)
+            Ok(Self::proceed_acquire_cache(store_fst))
         } else {
             tracing::debug!("FST store not in pool, opening it…");
 
@@ -219,7 +225,19 @@ impl FstStorePool {
             //   when acquiring the RWLock in write mode in this block.
             drop(graph_pool_read);
 
-            self.proceed_acquire_open(store_id, Self::build, None)
+            // Acquire a thread-safe store pool reference in write mode
+            let mut graph_pool_write = self.graph_pool.write().unwrap();
+
+            match graph_pool_write.entry(store_id) {
+                // NOTE: Someone might have inserted an entry concurrently.
+                Entry::Occupied(entry) => Ok(Self::proceed_acquire_cache(entry.get())),
+
+                Entry::Vacant(entry) => {
+                    tracing::debug!("FST store not in pool, opening it…");
+
+                    self.proceed_acquire_open(Self::build, entry)
+                }
+            }
         }
     }
 
@@ -279,11 +297,16 @@ impl FstStorePool {
 
             let graph_pool_read = self.graph_pool.read().unwrap();
 
-            for store in (graph_pool_read.values())
+            for locked_store in graph_pool_read.values() {
+                let store = locked_store.read().unwrap();
+
                 // WARN: Filter before doing the read-and-update on `should_consolidate`.
-                .filter(|store| filter(&store.target))
-                .filter(|store| store.should_consolidate.load(atomic::Ordering::Acquire))
-            {
+                if !filter(&store.target)
+                    || !store.should_consolidate.load(atomic::Ordering::Acquire)
+                {
+                    continue;
+                }
+
                 let store_id = &store.target;
 
                 let not_consolidated_for = store.last_consolidated.read().unwrap().elapsed();
@@ -321,7 +344,9 @@ impl FstStorePool {
             // consumer from opening it while we are not done there.
             let access_guard = self.graph_access_lock.write().unwrap();
 
-            let do_close = if let Some(store) = self.graph_pool.read().unwrap().get(key) {
+            let do_close = if let Some(locked_store) = self.graph_pool.read().unwrap().get(key) {
+                let store = locked_store.read().unwrap();
+
                 #[allow(
                     clippy::unnecessary_lazy_evaluations,
                     reason = "Ensures errors are handled"
@@ -496,7 +521,7 @@ impl crate::config::FstStoreConfig {
 // MARK: - Boilerplate
 
 impl std::ops::Deref for FstStorePool {
-    type Target = RwLock<HashMap<FstStoreId, Arc<FstStore>>>;
+    type Target = RwLock<HashMap<FstStoreId, Arc<ShardedLock<FstStore>>>>;
 
     fn deref(&self) -> &Self::Target {
         &self.graph_pool

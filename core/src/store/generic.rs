@@ -7,6 +7,7 @@
 
 use core::cmp::Eq;
 use core::hash::Hash;
+use crossbeam_utils::sync::ShardedLock;
 use hashbrown::HashMap;
 use std::fmt::Display;
 use std::sync::{Arc, RwLock, RwLockWriteGuard};
@@ -27,7 +28,9 @@ pub(super) trait GenericStore: Drop {
 }
 
 pub(super) trait GenericStorePool:
-    std::ops::Deref<Target = RwLock<HashMap<Self::StoreId, Arc<Self::Store>, Self::HashBuilder>>>
+    std::ops::Deref<
+        Target = RwLock<HashMap<Self::StoreId, Arc<ShardedLock<Self::Store>>, Self::HashBuilder>>,
+    >
 {
     type StoreId: Hash + Eq;
     type Store: GenericStore;
@@ -51,45 +54,42 @@ pub(super) trait GenericStorePool:
 }
 
 pub(super) trait StoreGenericPoolExt: GenericStorePool {
-    fn proceed_acquire_cache(store: &Arc<Self::Store>) -> Result<Arc<Self::Store>, crate::Error>
+    fn proceed_acquire_cache(
+        locked_store: &Arc<ShardedLock<Self::Store>>,
+    ) -> Arc<ShardedLock<Self::Store>>
     where
         Self::StoreId: Display,
     {
         tracing::debug!("Store acquired from pool");
 
         // Bump store last used date (avoids early janitor eviction)
+        // TODO: Log / record stat if acquiring this lock took a long time.
+        let store = locked_store.read().unwrap();
         *store.ref_last_used().write().unwrap() = Instant::now();
 
-        Ok(Arc::clone(store))
+        Arc::clone(&locked_store)
     }
 
     #[allow(clippy::type_complexity, reason = "We can’t avoid it")]
-    fn proceed_acquire_open<'a>(
+    fn proceed_acquire_open<'a, 'b>(
         &'a self,
-        store_id: Self::StoreId,
         build: impl FnOnce(&'a Self, &Self::StoreId) -> Result<Self::Store, crate::Error>,
-        write_guard: Option<
-            &mut RwLockWriteGuard<'a, HashMap<Self::StoreId, Arc<Self::Store>, Self::HashBuilder>>,
+        vacant_entry: hashbrown::hash_map::VacantEntry<
+            'b,
+            Self::StoreId,
+            Arc<ShardedLock<Self::Store>>,
         >,
-    ) -> Result<Arc<Self::Store>, crate::Error>
+    ) -> Result<Arc<ShardedLock<Self::Store>>, crate::Error>
     where
         Self::StoreId: Display + Clone,
     {
-        let store = build(self, &store_id).context("Failed opening store")?;
-
-        // Acquire a thread-safe store pool reference in write mode
-        let store_pool_write = match write_guard {
-            Some(x) => x,
-            None => &mut self.write().unwrap(),
-        };
-        let store_box = Arc::new(store);
+        let store = build(self, vacant_entry.key()).context("Failed opening store")?;
 
         tracing::debug!("Opened and cached store");
 
-        // TODO: Debug assert no previous value.
-        store_pool_write.insert(store_id, Arc::clone(&store_box));
+        let locked_store = vacant_entry.insert(Arc::new(ShardedLock::new(store)));
 
-        Ok(store_box)
+        Ok(Arc::clone(&locked_store))
     }
 
     #[tracing::instrument(
@@ -111,6 +111,7 @@ pub(super) trait StoreGenericPoolExt: GenericStorePool {
         let store_pool_read = self.read().unwrap();
 
         for (store_id, store) in store_pool_read.iter().filter(|(key, _)| filter(key)) {
+            let store = store.read().unwrap();
             let last_used_elapsed = store.ref_last_used().read().unwrap().elapsed();
 
             if last_used_elapsed.as_secs() >= self.consider_inactive_after_secs() {

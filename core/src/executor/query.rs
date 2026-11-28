@@ -245,14 +245,17 @@ impl<'a> super::Executor<'a> {
         let _kv_read_guard = self.kv_pool.lock_read_access();
         let _fst_read_guard = self.fst_pool.lock_read_access();
 
-        let Some(kv_store) = self.kv_pool.acquire(false, collection, None)? else {
+        let Some(locked_kv_store) = self.kv_pool.acquire(false, collection, None)? else {
             tracing::debug!("ollection store does not exist, consider bucket empty.");
             return Ok(vec![]);
         };
-        let fst_store = self.fst_pool.acquire(collection, bucket)?;
+        let locked_fst_store = self.fst_pool.acquire(collection, bucket)?;
 
-        // SAFETY: Acquire bucket store read lock.
-        executor_kv_lock_read!(kv_store);
+        // Acquire read locks to prevent concurrent store erasure.
+        // NOTE: Locks must be acquired in the same order in all code paths,
+        //   otherwise dead locks could happen.
+        let kv_store = locked_kv_store.read().unwrap();
+        let fst_store = locked_fst_store.read().unwrap();
 
         let kv_repo = kv_store.to_repository_read_only(bucket);
         let fst_repo = fst_store.to_repository();
@@ -307,14 +310,17 @@ impl<'a> super::Executor<'a> {
         let _kv_read_guard = self.kv_pool.lock_read_access();
         let _fst_read_guard = self.fst_pool.lock_read_access();
 
-        let Some(kv_store) = self.kv_pool.acquire(false, collection, None)? else {
+        let Some(locked_kv_store) = self.kv_pool.acquire(false, collection, None)? else {
             tracing::debug!("Collection store does not exist, consider bucket empty.");
             return Ok(vec![]);
         };
-        let fst_store = self.fst_pool.acquire(collection, bucket)?;
+        let locked_fst_store = self.fst_pool.acquire(collection, bucket)?;
 
-        // SAFETY: Acquire bucket store read lock.
-        executor_kv_lock_read!(kv_store);
+        // Acquire read locks to prevent concurrent store erasure.
+        // NOTE: Locks must be acquired in the same order in all code paths,
+        //   otherwise dead locks could happen.
+        let kv_store = locked_kv_store.read().unwrap();
+        let fst_store = locked_fst_store.read().unwrap();
 
         let kv_repo = kv_store.to_repository_read_only(bucket);
         let fst_repo = fst_store.to_repository();
@@ -327,7 +333,7 @@ impl<'a> super::Executor<'a> {
 
         let object_store_pool = self.object_store_pool.acquire(false, collection, None)?;
 
-        let Some(object_store_pool) = object_store_pool else {
+        let Some(locked_object_store) = object_store_pool else {
             tracing::debug!("Object store does not exist, consider bucket empty.");
             let res = (query_results.into_iter())
                 .map(|res| MatchWithSnippets::new(res.oid))
@@ -335,7 +341,10 @@ impl<'a> super::Executor<'a> {
             return Ok(res);
         };
 
-        let object_repo = object_store_pool.to_repository(bucket);
+        // Acquire a read lock to prevent concurrent store erasure.
+        let object_store = locked_object_store.read().unwrap();
+
+        let object_repo = object_store.to_repository(bucket);
 
         let mut res = Vec::with_capacity(query_results.len());
 

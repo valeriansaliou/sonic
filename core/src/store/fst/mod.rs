@@ -878,9 +878,10 @@ mod tests {
     fn it_proceeds_primitives() {
         let fst_pool = test_fst_pool();
 
-        let store = fst_pool
+        let locked_store = fst_pool
             .acquire(StoreItemPart::from_static("c:test:2"), "b:test:2".into())
             .unwrap();
+        let store = locked_store.read().unwrap();
 
         assert!(store.lookup_typos("valerien", 1).is_ok());
     }

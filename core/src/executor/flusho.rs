@@ -25,13 +25,13 @@ impl<'a> super::Executor<'a> {
         //   prevents the database from being erased while using it in this block.
         let _kv_read_guard = self.kv_pool.lock_read_access();
 
-        let Some(kv_store) = self.kv_pool.acquire(false, collection, None)? else {
+        let Some(locked_kv_store) = self.kv_pool.acquire(false, collection, None)? else {
             tracing::debug!("Collection store does not exist, consider bucket empty.");
             return Ok(0);
         };
 
-        // Important: acquire bucket store write lock
-        executor_kv_lock_write!(kv_store);
+        // Acquire a read lock to prevent concurrent store erasure.
+        let kv_store = locked_kv_store.read().unwrap();
 
         let kv_repo = kv_store.to_repository_read_write(bucket);
 
