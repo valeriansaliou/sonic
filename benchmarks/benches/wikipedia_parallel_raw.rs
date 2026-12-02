@@ -392,7 +392,7 @@ pub fn ingest_parallel_raw<T: Ingestable>(
         });
 
         let consolidate_handle = std::thread::spawn({
-            let fst_pool = global_executor.fst_pool.clone();
+            let fst_pool = Arc::clone(&fst_pool);
 
             move || {
                 if push_no_index {

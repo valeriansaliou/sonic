@@ -22,7 +22,7 @@ use crate::THREAD_NAME_CHANNEL_CLIENT;
 pub struct ChannelListenBuilder {
     pub app_conf: Arc<crate::Config>,
     pub kv_pool: Arc<KvStorePool>,
-    pub fst_pool: FstStorePool,
+    pub fst_pool: Arc<FstStorePool>,
     pub object_store_pool: Arc<ObjectStorePool>,
     pub dynamic_conf_store: Arc<DynamicConfigStore>,
 }
@@ -30,7 +30,7 @@ pub struct ChannelListenBuilder {
 pub struct ChannelListen {
     app_conf: Arc<crate::Config>,
     kv_pool: Arc<KvStorePool>,
-    fst_pool: FstStorePool,
+    fst_pool: Arc<FstStorePool>,
     object_store_pool: Arc<ObjectStorePool>,
     dynamic_conf_store: Arc<DynamicConfigStore>,
 }
@@ -42,7 +42,7 @@ impl ChannelListenBuilder {
         ChannelListen {
             app_conf: Arc::clone(&self.app_conf),
             kv_pool: Arc::clone(&self.kv_pool),
-            fst_pool: self.fst_pool.clone(),
+            fst_pool: Arc::clone(&self.fst_pool),
             object_store_pool: Arc::clone(&self.object_store_pool),
             dynamic_conf_store: Arc::clone(&self.dynamic_conf_store),
         }

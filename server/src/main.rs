@@ -120,7 +120,10 @@ fn main() {
 
     // Create connection pools (does not open any connection yet)
     let kv_pool = Arc::new(KvStorePool::new(Arc::clone(&app_conf.sonic.store.kv)));
-    let fst_pool = FstStorePool::new(Arc::clone(&app_conf.sonic.store.fst), Default::default());
+    let fst_pool = Arc::new(FstStorePool::new(
+        Arc::clone(&app_conf.sonic.store.fst),
+        Default::default(),
+    ));
     let object_store_pool = Arc::new(ObjectStorePool::new(Arc::clone(
         &app_conf.sonic.store.object,
     )));
@@ -205,7 +208,7 @@ where
 
 fn spawn_channel(
     kv_pool: Arc<KvStorePool>,
-    fst_pool: FstStorePool,
+    fst_pool: Arc<FstStorePool>,
     object_store_pool: Arc<ObjectStorePool>,
     app_conf: Arc<Config>,
     dynamic_conf_store: Arc<DynamicConfigStore>,
@@ -227,7 +230,7 @@ fn spawn_channel(
 
 fn spawn_tasker(
     kv_pool: Arc<KvStorePool>,
-    fst_pool: FstStorePool,
+    fst_pool: Arc<FstStorePool>,
     object_store_pool: Arc<ObjectStorePool>,
     dynamic_conf_store: Arc<DynamicConfigStore>,
 ) -> impl FnOnce() {

@@ -18,14 +18,14 @@ use sonic::store::object::ObjectStorePool;
 #[derive(Clone)]
 pub struct TaskerBuilder {
     pub kv_pool: Arc<KvStorePool>,
-    pub fst_pool: FstStorePool,
+    pub fst_pool: Arc<FstStorePool>,
     pub object_store_pool: Arc<ObjectStorePool>,
     pub dynamic_conf_store: Arc<DynamicConfigStore>,
 }
 
 pub struct Tasker {
     kv_pool: Arc<KvStorePool>,
-    fst_pool: FstStorePool,
+    fst_pool: Arc<FstStorePool>,
     object_store_pool: Arc<ObjectStorePool>,
     dynamic_conf_store: Arc<DynamicConfigStore>,
 }

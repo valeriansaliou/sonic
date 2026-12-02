@@ -25,15 +25,14 @@ use super::{FstRepositoryConfig, FstStore, FstStorePathMode};
 
 // NOTE: This type cannot be generic over a lifetime as spawning threads would
 //   force it to be `'static`.
-#[derive(Clone)]
 pub struct FstStorePool {
     pub(super) fst_store_config: Arc<crate::config::FstStoreConfig>,
     // NOTE: This shouldn’t be here, but until a big rewrite let’s not care.
     pub fst_repo_config: FstRepositoryConfig,
-    graph_pool: Arc<RwLock<HashMap<FstStoreId, Arc<ShardedLock<FstStore>>>>>,
-    graph_acquire_lock: Arc<Mutex<()>>,
-    graph_rebuild_lock: Arc<Mutex<()>>,
-    pub(super) graph_access_lock: Arc<RwLock<()>>,
+    graph_pool: RwLock<HashMap<FstStoreId, Arc<ShardedLock<FstStore>>>>,
+    graph_acquire_lock: Mutex<()>,
+    graph_rebuild_lock: Mutex<()>,
+    pub(super) graph_access_lock: RwLock<()>,
 }
 
 impl FstStorePool {
@@ -44,10 +43,10 @@ impl FstStorePool {
         Self {
             fst_store_config,
             fst_repo_config,
-            graph_pool: Arc::default(),
-            graph_acquire_lock: Arc::default(),
-            graph_rebuild_lock: Arc::default(),
-            graph_access_lock: Arc::default(),
+            graph_pool: Default::default(),
+            graph_acquire_lock: Default::default(),
+            graph_rebuild_lock: Default::default(),
+            graph_access_lock: Default::default(),
         }
     }
 
