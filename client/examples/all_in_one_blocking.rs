@@ -24,7 +24,7 @@ fn main() -> Result<(), std::io::Error> {
     let start = std::time::Instant::now();
 
     eprintln!("\n=== Create multiplexer ===");
-    let mut multiplexer = timed!({ SonicMultiplexer::new()? });
+    let multiplexer = timed!({ SonicMultiplexer::new()? });
 
     let collection = "collection";
     let bucket = "bucket";
@@ -34,7 +34,7 @@ fn main() -> Result<(), std::io::Error> {
         let ingest = SonicChannelIngestBlocking::connect_custom::<Transport>(
             (Ipv6Addr::LOCALHOST, 1491),
             "SecretPassword",
-            &mut multiplexer,
+            &multiplexer,
         )?;
         eprintln!("Version: {}", ingest.server_info().version);
         eprintln!("Channel: {:?}", ingest.channel_info());
@@ -78,7 +78,7 @@ fn main() -> Result<(), std::io::Error> {
         let control = SonicChannelControlBlocking::connect_custom::<Transport>(
             (Ipv6Addr::LOCALHOST, 1491),
             "SecretPassword",
-            &mut multiplexer,
+            &multiplexer,
         )?;
         eprintln!("Version: {}", control.server_info().version);
         eprintln!("Channel: {:?}", control.channel_info());
@@ -102,7 +102,7 @@ fn main() -> Result<(), std::io::Error> {
         let search = SonicChannelSearchBlocking::connect_custom::<Transport>(
             (Ipv6Addr::LOCALHOST, 1491),
             "SecretPassword",
-            &mut multiplexer,
+            &multiplexer,
         )?;
         eprintln!("Version: {}", search.server_info().version);
         eprintln!("Channel: {:?}", search.channel_info());

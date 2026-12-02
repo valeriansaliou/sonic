@@ -19,7 +19,7 @@ use crate::common::*;
 
 fn main() -> Result<(), std::io::Error> {
     eprintln!("\n=== Create multiplexer ===");
-    let mut multiplexer = timed!({ SonicMultiplexer::new()? });
+    let multiplexer = timed!({ SonicMultiplexer::new()? });
 
     let collection = "collection";
     let bucket = "bucket";
@@ -29,10 +29,10 @@ fn main() -> Result<(), std::io::Error> {
         let ingest = SonicChannelIngestBlocking::connect(
             (Ipv6Addr::LOCALHOST, 1491),
             "SecretPassword",
-            &mut multiplexer,
+            &multiplexer,
         )?;
 
-        for (i, p) in WIKIPEDIA_PARAGRAPHS_SEARCH_ENGINE.into_iter().enumerate() {
+        for (i, p) in WIKIPEDIA_PARAGRAPHS_SEARCH_ENGINE.iter().enumerate() {
             ingest.push_with_options(
                 collection,
                 bucket,
@@ -45,7 +45,7 @@ fn main() -> Result<(), std::io::Error> {
         let control = SonicChannelControlBlocking::connect(
             (Ipv6Addr::LOCALHOST, 1491),
             "SecretPassword",
-            &mut multiplexer,
+            &multiplexer,
         )?;
 
         control.trigger_consolidate()?;
@@ -56,7 +56,7 @@ fn main() -> Result<(), std::io::Error> {
         let search = SonicChannelSearchBlocking::connect(
             (Ipv6Addr::LOCALHOST, 1491),
             "SecretPassword",
-            &mut multiplexer,
+            &multiplexer,
         )?;
         eprintln!("Version: {}", search.server_info().version);
         eprintln!("Channel: {:?}", search.channel_info());

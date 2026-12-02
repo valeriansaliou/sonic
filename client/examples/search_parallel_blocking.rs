@@ -27,7 +27,7 @@ const BUCKET: &str = "bucket";
 fn worker(multiplexer: Arc<SonicMultiplexer>, queries: &[&str]) -> std::io::Result<()> {
     let mut conn = SonicChannelSearchBlocking::connect(ADDR, PASS, &multiplexer)?;
 
-    for &query in queries.into_iter() {
+    for &query in queries.iter() {
         conn.query_with_options(COLLECTION, BUCKET, query, &[&Lang("eng")])?;
         conn.suggest(COLLECTION, BUCKET, query)?;
     }
@@ -44,13 +44,13 @@ fn main() -> Result<(), std::io::Error> {
     let start = std::time::Instant::now();
 
     eprintln!("\n=== Create multiplexer ===");
-    let mut multiplexer = timed!({ Arc::new(SonicMultiplexer::new()?) });
+    let multiplexer = timed!({ Arc::new(SonicMultiplexer::new()?) });
 
     timed!({
         eprintln!("\n=== Setup ===");
-        let ingest = SonicChannelIngestBlocking::connect(ADDR, PASS, &mut multiplexer)?;
+        let ingest = SonicChannelIngestBlocking::connect(ADDR, PASS, &multiplexer)?;
 
-        for (i, p) in WIKIPEDIA_PARAGRAPHS_SEARCH_ENGINE.into_iter().enumerate() {
+        for (i, p) in WIKIPEDIA_PARAGRAPHS_SEARCH_ENGINE.iter().enumerate() {
             ingest.push_with_options(
                 COLLECTION,
                 BUCKET,
@@ -60,7 +60,7 @@ fn main() -> Result<(), std::io::Error> {
             )?;
         }
 
-        let control = SonicChannelControlBlocking::connect(ADDR, PASS, &mut multiplexer)?;
+        let control = SonicChannelControlBlocking::connect(ADDR, PASS, &multiplexer)?;
 
         control.trigger_consolidate()?;
     });
