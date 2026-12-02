@@ -12,5 +12,6 @@ pub mod object;
 pub mod rocksdb;
 mod types;
 
+pub use self::generic::{LockedStore, UnwrappedReadGuard, UnwrappedWriteGuard};
 pub(crate) use self::rocksdb::GenericRocksDbStoreExt;
 pub use self::types::*;

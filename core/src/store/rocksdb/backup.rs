@@ -126,13 +126,12 @@ impl<Store: GenericRocksDbStore> GenericKvStorePool<Store> {
         //   writes not persisted yet (e.g. if the write-ahead log is disabled).
         let pooled_store = self.read().unwrap().get(&store_id).map(Arc::clone);
 
-        match pooled_store {
-            Some(locked_store) => {
-                let store = locked_store.read().unwrap();
-
-                kv_backup_engine.create_new_backup_flush(store.database(), true)
-            }
-            None => {
+        match (pooled_store.as_ref())
+            .map(|locked_store| locked_store.read().unwrap())
+            .as_deref()
+        {
+            Some(Some(store)) => kv_backup_engine.create_new_backup_flush(store.database(), true),
+            None | Some(None) => {
                 let dyn_confs = self.dynamic_configs.read().unwrap();
                 let dyn_conf_opt = dyn_confs.get(&store_id).map(Arc::as_ref);
 

@@ -29,7 +29,9 @@ pub(super) trait GenericStore: Drop {
 
 pub(super) trait GenericStorePool:
     std::ops::Deref<
-        Target = RwLock<HashMap<Self::StoreId, Arc<ShardedLock<Self::Store>>, Self::HashBuilder>>,
+        Target = RwLock<
+            HashMap<Self::StoreId, Arc<ShardedLock<Option<Self::Store>>>, Self::HashBuilder>,
+        >,
     >
 {
     type StoreId: Hash + Eq;
@@ -53,21 +55,104 @@ pub(super) trait GenericStorePool:
     ) -> Result<u32, crate::Error>;
 }
 
+pub struct LockedStore<Store>(Arc<ShardedLock<Option<Store>>>);
+
+impl<Store> LockedStore<Store> {
+    pub fn new(store: Arc<ShardedLock<Option<Store>>>) -> Self {
+        Self(store)
+    }
+
+    #[track_caller]
+    pub fn read<'a>(&'a self) -> Result<UnwrappedReadGuard<'a, Store>, crate::Error> {
+        match UnwrappedReadGuard::new(&self.0) {
+            Some(guard) => Ok(guard),
+            None => Err(crate::Error::from(crate::error::warning!(
+                "Pool entries should be deleted at the same time as stores are nulled out"
+            ))),
+        }
+    }
+
+    #[track_caller]
+    pub fn write<'a>(&'a self) -> Result<UnwrappedWriteGuard<'a, Store>, crate::Error> {
+        match UnwrappedWriteGuard::new(&self.0) {
+            Some(guard) => Ok(guard),
+            None => Err(crate::Error::from(crate::error::warning!(
+                "Pool entries should be deleted at the same time as stores are nulled out"
+            ))),
+        }
+    }
+}
+
+pub struct UnwrappedReadGuard<'a, T>(crossbeam_utils::sync::ShardedLockReadGuard<'a, Option<T>>);
+
+impl<'a, T> UnwrappedReadGuard<'a, T> {
+    pub fn new(lock: &'a ShardedLock<Option<T>>) -> Option<Self> {
+        // TODO: Log / record stat if acquiring this lock took a long time.
+        let guard = lock.read().unwrap();
+        guard.is_some().then(|| Self(guard))
+    }
+}
+
+impl<T> std::ops::Deref for UnwrappedReadGuard<'_, T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        // Invariant: checked `Some` in `new`, and the read guard prevents writes.
+        self.0.as_ref().unwrap()
+    }
+}
+
+pub struct UnwrappedWriteGuard<'a, T>(crossbeam_utils::sync::ShardedLockWriteGuard<'a, Option<T>>);
+
+impl<'a, T> UnwrappedWriteGuard<'a, T> {
+    pub fn new(lock: &'a ShardedLock<Option<T>>) -> Option<Self> {
+        // TODO: Log / record stat if acquiring this lock took a long time.
+        let guard = lock.write().unwrap();
+        guard.is_some().then(|| Self(guard))
+    }
+}
+
+impl<T> std::ops::Deref for UnwrappedWriteGuard<'_, T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        // Invariant: checked `Some` in `new`, and the write guard prevents writes.
+        self.0.as_ref().unwrap()
+    }
+}
+
+impl<T> std::ops::DerefMut for UnwrappedWriteGuard<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        // Invariant: checked `Some` in `new`, and the write guard prevents writes.
+        self.0.as_mut().unwrap()
+    }
+}
+
 pub(super) trait StoreGenericPoolExt: GenericStorePool {
     fn proceed_acquire_cache(
-        locked_store: &Arc<ShardedLock<Self::Store>>,
-    ) -> Arc<ShardedLock<Self::Store>>
+        locked_store: &Arc<ShardedLock<Option<Self::Store>>>,
+    ) -> Option<LockedStore<Self::Store>>
     where
         Self::StoreId: Display,
     {
         tracing::debug!("Store acquired from pool");
 
-        // Bump store last used date (avoids early janitor eviction)
-        // TODO: Log / record stat if acquiring this lock took a long time.
-        let store = locked_store.read().unwrap();
-        *store.ref_last_used().write().unwrap() = Instant::now();
+        let res = LockedStore(Arc::clone(&locked_store));
 
-        Arc::clone(&locked_store)
+        match res.read() {
+            Ok(store) => {
+                // Bump store last used date (avoids early janitor eviction)
+                *store.ref_last_used().write().unwrap() = Instant::now();
+
+                drop(store);
+            }
+            Err(error) => {
+                crate::log!(error);
+                return None;
+            }
+        }
+
+        Some(res)
     }
 
     #[allow(clippy::type_complexity, reason = "We can’t avoid it")]
@@ -77,9 +162,9 @@ pub(super) trait StoreGenericPoolExt: GenericStorePool {
         vacant_entry: hashbrown::hash_map::VacantEntry<
             'b,
             Self::StoreId,
-            Arc<ShardedLock<Self::Store>>,
+            Arc<ShardedLock<Option<Self::Store>>>,
         >,
-    ) -> Result<Arc<ShardedLock<Self::Store>>, crate::Error>
+    ) -> Result<LockedStore<Self::Store>, crate::Error>
     where
         Self::StoreId: Display + Clone,
     {
@@ -87,9 +172,9 @@ pub(super) trait StoreGenericPoolExt: GenericStorePool {
 
         tracing::debug!("Opened and cached store");
 
-        let locked_store = vacant_entry.insert(Arc::new(ShardedLock::new(store)));
+        let locked_store = vacant_entry.insert(Arc::new(ShardedLock::new(Some(store))));
 
-        Ok(Arc::clone(&locked_store))
+        Ok(LockedStore(Arc::clone(&locked_store)))
     }
 
     #[tracing::instrument(
@@ -110,8 +195,15 @@ pub(super) trait StoreGenericPoolExt: GenericStorePool {
 
         let store_pool_read = self.read().unwrap();
 
-        for (store_id, store) in store_pool_read.iter().filter(|(key, _)| filter(key)) {
-            let store = store.read().unwrap();
+        'stores: for (store_id, locked_store) in
+            store_pool_read.iter().filter(|(key, _)| filter(key))
+        {
+            let store_guard = locked_store.read().unwrap();
+
+            let Some(store) = store_guard.as_ref() else {
+                continue 'stores;
+            };
+
             let last_used_elapsed = store.ref_last_used().read().unwrap().elapsed();
 
             if last_used_elapsed.as_secs() >= self.consider_inactive_after_secs() {

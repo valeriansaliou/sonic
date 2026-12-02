@@ -24,10 +24,13 @@ impl<'a> super::Executor<'a> {
         //   prevents the graph from being erased while using it in this block.
         let _fst_read_guard = self.fst_pool.lock_read_access();
 
-        let locked_fst_store = self.fst_pool.acquire(collection, bucket)?;
+        let Some(locked_fst_store) = self.fst_pool.acquire(collection, bucket, None)? else {
+            tracing::debug!("FST store does not exist, considering bucket empty.");
+            return Ok(vec![]);
+        };
 
         // Acquire a read lock to prevent concurrent store erasure.
-        let fst_store = locked_fst_store.read().unwrap();
+        let fst_store = locked_fst_store.read()?;
 
         tracing::debug!("Running LIST");
 

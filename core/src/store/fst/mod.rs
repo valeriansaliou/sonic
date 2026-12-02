@@ -879,7 +879,12 @@ mod tests {
         let fst_pool = test_fst_pool();
 
         let locked_store = fst_pool
-            .acquire(StoreItemPart::from_static("c:test:2"), "b:test:2".into())
+            .acquire(
+                StoreItemPart::from_static("c:test:2"),
+                "b:test:2".into(),
+                None,
+            )
+            .unwrap()
             .unwrap();
         let store = locked_store.read().unwrap();
 

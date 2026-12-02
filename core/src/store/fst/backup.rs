@@ -227,7 +227,7 @@ impl FstStorePool {
         tracing::trace!(?backup_path, "Restoring FST store…");
 
         // Force a FST store close.
-        self.close(&store_id);
+        self.close(&store_id, None);
 
         // Generate path to FST.
         let fst_path = self

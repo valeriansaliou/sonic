@@ -53,6 +53,9 @@ impl<'a> super::Executor<'a> {
         // Lock the Object store to prevent concurrent reindexing.
         // FIXME: If another request acquires read locks in a different order,
         //   we might end up in a dead lock situation. Find a way to mitigate this.
+        // NOTE: At the moment of writing this it’s probably fine because KV and
+        //   FST stores are accessed before the Object store but both guards are
+        //   dropped before the latter is accessed.
         let object_store = locked_object_store.write().unwrap();
 
         let collection_hash = CollectionHash::from_part(collection);
@@ -86,7 +89,9 @@ impl<'a> super::Executor<'a> {
 
         let mut kv_pool_lock = self.kv_pool.write().unwrap();
 
+        // Erase previously indexed data, if any.
         (self.kv_pool).erase_collection(collection, Some(&mut kv_pool_lock))?;
+
         let locked_kv_store = (self.kv_pool)
             .acquire(true, collection, Some(&mut kv_pool_lock))?
             .unwrap();
@@ -124,6 +129,7 @@ impl<'a> super::Executor<'a> {
             // println!("{:02x?}", bucket_prefix);
 
             index_bucket(
+                collection,
                 collection_hash,
                 bucket_prefix,
                 &preprocessor,
@@ -141,8 +147,6 @@ impl<'a> super::Executor<'a> {
             bucket_count = bucket_count.saturating_add(1);
         }
 
-        let fixme = "Delete previously indexed data. As-is it’s not a problem, but if one object was deleted, then the max IID is one lower, and a new PUSH appends data to an existing key which should have been deleted. Is it sufficient to delete the key range from the last written key? Think about it, but likely yes.";
-
         sst_writer.finish(&kv_store);
 
         Ok(bucket_count)
@@ -150,6 +154,7 @@ impl<'a> super::Executor<'a> {
 }
 
 fn index_bucket(
+    collection: StoreItemPart,
     collection_hash: CollectionHash,
     bucket_prefix: Vec<u8>,
     preprocessor: &Preprocessor,
@@ -230,11 +235,18 @@ fn index_bucket(
 
     let fixme = "write metas";
 
-    // Create bucket word graph.
-    {
-        let todo = "Delete existing FST";
+    let mut fst_pool_lock = fst_pool.write().unwrap();
 
-        let locked_fst_store = fst_pool.acquire(collection_hash, bucket).unwrap();
+    // Erase previously indexed data, if any.
+    fst_pool
+        .erase_bucket(collection, bucket, Some(&mut fst_pool_lock))
+        .unwrap();
+
+    // Create bucket word graph.
+    if let Some(locked_fst_store) = fst_pool
+        .acquire(collection_hash, bucket, Some(&mut fst_pool_lock))
+        .unwrap()
+    {
         let fst_store = locked_fst_store.write().unwrap();
         let fst_repo = fst_store.to_repository();
 
@@ -243,7 +255,10 @@ fn index_bucket(
         // Close FST store.
         // NOTE: FST is consolidated on drop.
         drop(fst_store);
-        fst_pool.close(&FstStoreId::new(collection_hash, bucket));
+        fst_pool.close(
+            &FstStoreId::new(collection_hash, bucket),
+            Some(&mut fst_pool_lock),
+        );
     }
 }
 

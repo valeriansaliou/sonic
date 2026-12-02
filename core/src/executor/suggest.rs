@@ -23,10 +23,13 @@ impl<'a> super::Executor<'a> {
         limit: QuerySearchLimit,
     ) -> Result<Option<impl ExactSizeIterator<Item = String> + DoubleEndedIterator>, crate::Error>
     {
-        let locked_fst_store = self.fst_pool.acquire(collection, bucket)?;
+        let Some(locked_fst_store) = self.fst_pool.acquire(collection, bucket, None)? else {
+            tracing::debug!("FST store does not exist, cannot suggest words.");
+            return Ok(None);
+        };
 
         // Acquire a read lock to prevent concurrent store erasure.
-        let fst_store = locked_fst_store.read().unwrap();
+        let fst_store = locked_fst_store.read()?;
 
         let fst_repo = fst_store.to_repository();
 

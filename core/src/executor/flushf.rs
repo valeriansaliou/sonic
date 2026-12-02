@@ -32,7 +32,7 @@ impl<'a> super::Executor<'a> {
         };
 
         // Acquire a read lock to prevent concurrent store erasure.
-        let kv_store = locked_kv_store.read().unwrap();
+        let kv_store = locked_kv_store.read()?;
 
         let kv_repo = kv_store.to_repository_read_write(bucket);
 

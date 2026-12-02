@@ -29,7 +29,7 @@ pub struct FstStorePool {
     pub(super) fst_store_config: Arc<crate::config::FstStoreConfig>,
     // NOTE: This shouldn’t be here, but until a big rewrite let’s not care.
     pub fst_repo_config: FstRepositoryConfig,
-    graph_pool: RwLock<HashMap<FstStoreId, Arc<ShardedLock<FstStore>>>>,
+    graph_pool: RwLock<HashMap<FstStoreId, Arc<ShardedLock<Option<FstStore>>>>>,
     graph_acquire_lock: Mutex<()>,
     graph_rebuild_lock: Mutex<()>,
     pub(super) graph_access_lock: RwLock<()>,
@@ -58,8 +58,8 @@ impl FstStorePool {
         let open_count = pool.len();
         let consolidate_count = (pool.values())
             .filter(|locked_store| {
-                let store = locked_store.read().unwrap();
-                store.should_consolidate.load(atomic::Ordering::Acquire)
+                (locked_store.read().unwrap().as_ref())
+                    .is_some_and(|store| store.should_consolidate.load(atomic::Ordering::Acquire))
             })
             .count();
 
@@ -152,56 +152,29 @@ impl GenericStorePool for FstStorePool {
         }
     }
 
-    #[tracing::instrument(
-        level = "debug",
-        skip_all, fields(collection = ?collection_name, bucket = ?bucket_name, bucket_path = tracing::field::Empty),
-    )]
     fn proceed_erase_bucket(
         &self,
         collection_name: StoreItemPart,
         bucket_name: Bucket,
     ) -> Result<u32, crate::Error> {
-        tracing::debug!("Erasing FST bucket graph…");
-
-        let store_id = FstStoreId::new(collection_name, bucket_name);
-
-        let bucket_path = self
-            .fst_store_config
-            .store_path(&store_id, FstStorePathMode::Permanent);
-
-        tracing::Span::current().record("bucket_path", tracing::field::debug(&bucket_path));
-
-        // Force a FST graph close.
-        self.close(&store_id);
-
-        // Remove on-disk FST.
-        if bucket_path.exists() {
-            tracing::trace!("FST bucket graph exists, erasing it…");
-
-            // Remove FST graph storage from filesystem.
-            fs::remove_file(&bucket_path).context("Failed erasing FST bucket")?;
-
-            tracing::info!(%store_id, "FST bucket graph erased successfully.");
-
-            Ok(1)
-        } else {
-            tracing::debug!("FST bucket graph does not exist, consider already erased.");
-
-            Ok(0)
-        }
+        self.erase_bucket(collection_name, bucket_name, None)
     }
 }
 
 impl FstStorePool {
+    #[allow(clippy::type_complexity, reason = "We can’t really avoid it")]
     #[tracing::instrument(
         level = "debug",
         skip_all, fields(store = %Self::kind(), store_id = tracing::field::Empty),
     )]
-    pub fn acquire(
-        &self,
+    pub fn acquire<'a>(
+        &'a self,
         collection: impl Into<CollectionHash>,
         bucket: Bucket,
-    ) -> Result<Arc<ShardedLock<FstStore>>, crate::Error> {
+        write_guard: Option<
+            &mut RwLockWriteGuard<'a, HashMap<FstStoreId, Arc<ShardedLock<Option<FstStore>>>>>,
+        >,
+    ) -> Result<Option<LockedStore<FstStore>>, crate::Error> {
         use hashbrown::hash_map::Entry;
 
         let store_id = FstStoreId::new(collection, bucket);
@@ -212,30 +185,39 @@ impl FstStorePool {
         // Notice: this prevents two graphs on the same collection to be opened at the same time.
         let _acquire = self.graph_acquire_lock.lock().unwrap();
 
-        // Acquire a thread-safe store pool reference in read mode
-        let graph_pool_read = self.graph_pool.read().unwrap();
-
-        if let Some(store_fst) = graph_pool_read.get(&store_id) {
-            Ok(Self::proceed_acquire_cache(store_fst))
-        } else {
-            tracing::debug!("FST store not in pool, opening it…");
-
-            // Important: we need to drop the read reference first, to avoid dead-locking \
-            //   when acquiring the RWLock in write mode in this block.
-            drop(graph_pool_read);
-
-            // Acquire a thread-safe store pool reference in write mode
-            let mut graph_pool_write = self.graph_pool.write().unwrap();
-
-            match graph_pool_write.entry(store_id) {
-                // NOTE: Someone might have inserted an entry concurrently.
-                Entry::Occupied(entry) => Ok(Self::proceed_acquire_cache(entry.get())),
-
-                Entry::Vacant(entry) => {
-                    tracing::debug!("FST store not in pool, opening it…");
-
-                    self.proceed_acquire_open(Self::build, entry)
+        let graph_pool_write = match write_guard {
+            Some(graph_pool_write) => {
+                if let Some(store_fst) = graph_pool_write.get(&store_id) {
+                    return Ok(Self::proceed_acquire_cache(store_fst));
                 }
+
+                graph_pool_write
+            }
+            None => {
+                // Acquire a thread-safe store pool reference in read mode
+                let graph_pool_read = self.graph_pool.read().unwrap();
+
+                if let Some(store_fst) = graph_pool_read.get(&store_id) {
+                    return Ok(Self::proceed_acquire_cache(store_fst));
+                }
+
+                // Drop the read guard to avoid dead-locking when acquiring the write one.
+                drop(graph_pool_read);
+
+                &mut self.graph_pool.write().unwrap()
+            }
+        };
+
+        tracing::debug!("FST store not in pool, opening it…");
+
+        match graph_pool_write.entry(store_id) {
+            // NOTE: Someone might have inserted an entry concurrently.
+            Entry::Occupied(entry) => Ok(Self::proceed_acquire_cache(entry.get())),
+
+            Entry::Vacant(entry) => {
+                tracing::debug!("FST store not in pool, opening it…");
+
+                self.proceed_acquire_open(Self::build, entry).map(Some)
             }
         }
     }
@@ -258,10 +240,40 @@ impl FstStorePool {
         })
     }
 
-    pub(crate) fn close(&self, store_id: &FstStoreId) {
+    #[allow(clippy::type_complexity, reason = "We can’t really avoid it")]
+    pub(crate) fn close<'a>(
+        &'a self,
+        store_id: &FstStoreId,
+        write_guard: Option<
+            &mut RwLockWriteGuard<'a, HashMap<FstStoreId, Arc<ShardedLock<Option<FstStore>>>>>,
+        >,
+    ) {
         tracing::debug!(%store_id, "Closing FST store");
 
-        self.graph_pool.write().unwrap().remove(store_id);
+        let store_pool_write = match write_guard {
+            Some(guard) => guard,
+            None => &mut self.graph_pool.write().unwrap(),
+        };
+
+        if let Some(arc_locked_store) = store_pool_write.remove(store_id) {
+            match Arc::try_unwrap(arc_locked_store) {
+                // No other code is currently using the store. Drop the whole lock.
+                Ok(locked_store) => drop(locked_store),
+
+                // Some code is currently using the store. Wait for exclusive access then drop the store.
+                Err(locked_store) => {
+                    let mut guard = locked_store.write().unwrap();
+
+                    if let Some(store) = guard.take() {
+                        drop(store);
+                    }
+
+                    // NOTE: We can’t assume anything about the lock itself, as
+                    //   it might still be referenced somewhere without the store
+                    //   being explicitly accessed yet. Just let it die normally.
+                }
+            }
+        }
     }
 
     pub fn janitor(&self, filter: impl Fn(&FstStoreId) -> bool) {
@@ -296,8 +308,12 @@ impl FstStorePool {
 
             let graph_pool_read = self.graph_pool.read().unwrap();
 
-            for locked_store in graph_pool_read.values() {
-                let store = locked_store.read().unwrap();
+            'stores: for locked_store in graph_pool_read.values() {
+                let store_guard = locked_store.read().unwrap();
+
+                let Some(store) = store_guard.as_ref() else {
+                    continue 'stores;
+                };
 
                 // WARN: Filter before doing the read-and-update on `should_consolidate`.
                 if !filter(&store.target)
@@ -336,7 +352,7 @@ impl FstStorePool {
         // Step 2: Consolidate FSTs, one-by-one (sequential locking; this avoids global locks)
         let mut stats = ConsolidateStats::default();
 
-        for key in &keys_consolidate {
+        'stores: for key in &keys_consolidate {
             // As we may be renaming the FST file, ensure no consumer out of this is
             // trying to access the FST file as it gets processed. This also waits for
             // current consumers to finish reading the FST, and prevents any new
@@ -344,7 +360,11 @@ impl FstStorePool {
             let access_guard = self.graph_access_lock.write().unwrap();
 
             let do_close = if let Some(locked_store) = self.graph_pool.read().unwrap().get(key) {
-                let store = locked_store.read().unwrap();
+                let store_guard = locked_store.read().unwrap();
+
+                let Some(store) = store_guard.as_ref() else {
+                    continue 'stores;
+                };
 
                 #[allow(
                     clippy::unnecessary_lazy_evaluations,
@@ -394,6 +414,49 @@ impl FstStorePool {
     ) -> Result<u32, crate::Error> {
         self.dispatch_erase(collection, bucket)
             .context("FST erasure failed")
+    }
+
+    #[allow(clippy::type_complexity, reason = "We can’t really avoid it")]
+    #[tracing::instrument(
+        level = "debug",
+        skip_all, fields(collection = ?collection_name, bucket = ?bucket_name, bucket_path = tracing::field::Empty),
+    )]
+    pub fn erase_bucket<'a>(
+        &'a self,
+        collection_name: StoreItemPart,
+        bucket_name: Bucket,
+        write_guard: Option<
+            &mut RwLockWriteGuard<'a, HashMap<FstStoreId, Arc<ShardedLock<Option<FstStore>>>>>,
+        >,
+    ) -> Result<u32, crate::Error> {
+        tracing::debug!("Erasing FST bucket graph…");
+
+        let store_id = FstStoreId::new(collection_name, bucket_name);
+
+        let bucket_path = self
+            .fst_store_config
+            .store_path(&store_id, FstStorePathMode::Permanent);
+
+        tracing::Span::current().record("bucket_path", tracing::field::debug(&bucket_path));
+
+        // Force a FST graph close.
+        self.close(&store_id, write_guard);
+
+        // Remove on-disk FST.
+        if bucket_path.exists() {
+            tracing::trace!("FST bucket graph exists, erasing it…");
+
+            // Remove FST graph storage from filesystem.
+            fs::remove_file(&bucket_path).context("Failed erasing FST bucket")?;
+
+            tracing::info!(%store_id, "FST bucket graph erased successfully.");
+
+            Ok(1)
+        } else {
+            tracing::debug!("FST bucket graph does not exist, consider already erased.");
+
+            Ok(0)
+        }
     }
 
     /// Counts buckets by reading the filesystem.
@@ -520,7 +583,7 @@ impl crate::config::FstStoreConfig {
 // MARK: - Boilerplate
 
 impl std::ops::Deref for FstStorePool {
-    type Target = RwLock<HashMap<FstStoreId, Arc<ShardedLock<FstStore>>>>;
+    type Target = RwLock<HashMap<FstStoreId, Arc<ShardedLock<Option<FstStore>>>>>;
 
     fn deref(&self) -> &Self::Target {
         &self.graph_pool
@@ -572,7 +635,11 @@ mod tests {
 
         assert!(
             fst_pool
-                .acquire(StoreItemPart::from_static("c:test:1"), "b:test:1".into())
+                .acquire(
+                    StoreItemPart::from_static("c:test:1"),
+                    "b:test:1".into(),
+                    None
+                )
                 .is_ok()
         );
     }

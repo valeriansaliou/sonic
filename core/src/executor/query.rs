@@ -246,16 +246,21 @@ impl<'a> super::Executor<'a> {
         let _fst_read_guard = self.fst_pool.lock_read_access();
 
         let Some(locked_kv_store) = self.kv_pool.acquire(false, collection, None)? else {
-            tracing::debug!("ollection store does not exist, consider bucket empty.");
+            tracing::debug!("KV store does not exist, considering bucket empty.");
             return Ok(vec![]);
         };
-        let locked_fst_store = self.fst_pool.acquire(collection, bucket)?;
+        let Some(locked_fst_store) = self.fst_pool.acquire(collection, bucket, None)? else {
+            // TODO: Make it so we can use an empty graph instead of bailing out, since
+            //   we’re just reading and the word grah-ph is only for augmenting results.
+            tracing::debug!("FST store does not exist, considering bucket empty.");
+            return Ok(vec![]);
+        };
 
         // Acquire read locks to prevent concurrent store erasure.
         // NOTE: Locks must be acquired in the same order in all code paths,
         //   otherwise dead locks could happen.
-        let kv_store = locked_kv_store.read().unwrap();
-        let fst_store = locked_fst_store.read().unwrap();
+        let kv_store = locked_kv_store.read()?;
+        let fst_store = locked_fst_store.read()?;
 
         let kv_repo = kv_store.to_repository_read_only(bucket);
         let fst_repo = fst_store.to_repository();
@@ -311,16 +316,21 @@ impl<'a> super::Executor<'a> {
         let _fst_read_guard = self.fst_pool.lock_read_access();
 
         let Some(locked_kv_store) = self.kv_pool.acquire(false, collection, None)? else {
-            tracing::debug!("Collection store does not exist, consider bucket empty.");
+            tracing::debug!("KV store does not exist, considering bucket empty.");
             return Ok(vec![]);
         };
-        let locked_fst_store = self.fst_pool.acquire(collection, bucket)?;
+        let Some(locked_fst_store) = self.fst_pool.acquire(collection, bucket, None)? else {
+            // TODO: Make it so we can use an empty graph instead of bailing out, since
+            //   we’re just reading and the word grah-ph is only for augmenting results.
+            tracing::debug!("FST store does not exist, considering bucket empty.");
+            return Ok(vec![]);
+        };
 
         // Acquire read locks to prevent concurrent store erasure.
         // NOTE: Locks must be acquired in the same order in all code paths,
         //   otherwise dead locks could happen.
-        let kv_store = locked_kv_store.read().unwrap();
-        let fst_store = locked_fst_store.read().unwrap();
+        let kv_store = locked_kv_store.read()?;
+        let fst_store = locked_fst_store.read()?;
 
         let kv_repo = kv_store.to_repository_read_only(bucket);
         let fst_repo = fst_store.to_repository();
@@ -334,7 +344,7 @@ impl<'a> super::Executor<'a> {
         let object_store_pool = self.object_store_pool.acquire(false, collection, None)?;
 
         let Some(locked_object_store) = object_store_pool else {
-            tracing::debug!("Object store does not exist, consider bucket empty.");
+            tracing::debug!("Object store does not exist, cannot return snippets.");
             let res = (query_results.into_iter())
                 .map(|res| MatchWithSnippets::new(res.oid))
                 .collect::<Vec<_>>();
@@ -342,7 +352,7 @@ impl<'a> super::Executor<'a> {
         };
 
         // Acquire a read lock to prevent concurrent store erasure.
-        let object_store = locked_object_store.read().unwrap();
+        let object_store = locked_object_store.read()?;
 
         let object_repo = object_store.to_repository(bucket);
 
