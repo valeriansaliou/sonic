@@ -16,6 +16,7 @@ pub(crate) struct SstWriter<'conf, 'db> {
     kv_store_path: &'conf Path,
     target_sst_file_size: u64,
 
+    thread_id: usize,
     seqno: usize,
 
     /// A SST that contains keys sorted by object OID.
@@ -42,6 +43,7 @@ impl<'conf, 'db> SstWriter<'conf, 'db> {
     pub(crate) fn new(
         kv_store_config: &'conf KvStoreConfig,
         target_sst_file_size: u64,
+        thread_id: usize,
         cf_options_default: &'db rocksdb::Options,
         cf_options_incompressible: &'db rocksdb::Options,
     ) -> Self {
@@ -55,6 +57,7 @@ impl<'conf, 'db> SstWriter<'conf, 'db> {
         Self {
             kv_store_path: kv_store_config.path.as_path(),
             target_sst_file_size,
+            thread_id,
             seqno: 1,
             sst_per_oid,
             sst_per_oid_paths: Vec::with_capacity(1),
@@ -68,23 +71,23 @@ impl<'conf, 'db> SstWriter<'conf, 'db> {
     pub(crate) fn init(&mut self) {
         debug_assert_eq!(self.sst_per_oid.file_size(), 0);
 
-        let path = Self::new_sst_path(self.kv_store_path, &mut self.seqno);
+        let path = Self::new_sst_path(self.kv_store_path, self.thread_id, &mut self.seqno);
         self.sst_per_oid.open(&path).unwrap();
         self.sst_per_oid_paths.push(path);
 
         debug_assert_eq!(self.sst_per_iid.file_size(), 0);
-        let path = Self::new_sst_path(self.kv_store_path, &mut self.seqno);
+        let path = Self::new_sst_path(self.kv_store_path, self.thread_id, &mut self.seqno);
         self.sst_per_iid.open(&path).unwrap();
         self.sst_per_iid_paths.push(path);
 
         debug_assert_eq!(self.sst_per_iid_cf_incompressible.file_size(), 0);
-        let path = Self::new_sst_path(self.kv_store_path, &mut self.seqno);
+        let path = Self::new_sst_path(self.kv_store_path, self.thread_id, &mut self.seqno);
         self.sst_per_iid_cf_incompressible.open(&path).unwrap();
         self.sst_per_iid_cf_incompressible_paths.push(path);
     }
 
-    fn new_sst_path(kv_store_path: &Path, seqno: &mut usize) -> PathBuf {
-        let path = kv_store_path.join(format!("tmp-{seqno:05}.sst"));
+    fn new_sst_path(kv_store_path: &Path, thread_id: usize, seqno: &mut usize) -> PathBuf {
+        let path = kv_store_path.join(format!("tmp-{thread_id:03}-{seqno:05}.sst"));
 
         *seqno = (seqno.checked_add(1)).expect("No one should ever reach `usize::MAX`");
 
@@ -105,7 +108,7 @@ impl<'conf, 'db> SstWriter<'conf, 'db> {
 
                 sst_writer.finish().unwrap();
 
-                let path = Self::new_sst_path(self.kv_store_path, &mut self.seqno);
+                let path = Self::new_sst_path(self.kv_store_path, self.thread_id, &mut self.seqno);
                 sst_writer.open(&path).unwrap();
                 paths.push(path);
             }
@@ -118,6 +121,7 @@ impl<'conf, 'db> SstWriter<'conf, 'db> {
             kv_store_path: _,
             target_sst_file_size: _,
             seqno: _,
+            thread_id: _,
             mut sst_per_oid,
             mut sst_per_oid_paths,
             mut sst_per_iid,

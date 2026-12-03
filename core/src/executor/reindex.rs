@@ -15,8 +15,13 @@
     reason = "Refactor if you find a way, but it’s okay like this."
 )]
 
+use std::cell::RefCell;
+use std::sync::atomic;
+
 use hashbrown::HashMap;
 use indexmap::{IndexMap, IndexSet};
+use rayon::iter::{IntoParallelIterator, ParallelBridge, ParallelIterator};
+use thread_local::ThreadLocal;
 
 use crate::Context as _;
 use crate::lexer::preprocessor::Preprocessor;
@@ -36,7 +41,7 @@ use crate::store::{
 impl<'a> super::Executor<'a> {
     /// Sequentially runs [`sonic::Executor::reindexc`] for all collections.
     #[tracing::instrument(level = "info", skip_all)]
-    pub fn reindex(&self) -> Result<usize, crate::Error> {
+    pub fn reindex(&self) -> Result<u64, crate::Error> {
         todo!()
     }
 
@@ -44,7 +49,7 @@ impl<'a> super::Executor<'a> {
         level = "info",
         skip_all, fields(?collection),
     )]
-    pub fn reindexc(&self, collection: StoreItemPart) -> Result<usize, crate::Error> {
+    pub fn reindexc(&self, collection: StoreItemPart) -> Result<u64, crate::Error> {
         let _object_read_guard = self.object_store_pool.lock_read_access();
 
         let locked_object_store = (self.object_store_pool.acquire(true, collection, None))?
@@ -66,7 +71,7 @@ impl<'a> super::Executor<'a> {
             // eprintln!("Flush took {:.3?}", start.elapsed());
         }
 
-        let mut bucket_count = 0usize;
+        let bucket_count = atomic::AtomicU64::new(0);
 
         let preprocessor = Preprocessor::new(
             self.app_conf.tokenization,
@@ -77,15 +82,6 @@ impl<'a> super::Executor<'a> {
         );
 
         let fixme = "Remove all unwraps";
-
-        // PERF: Reuse map across all buckets to allocate less.
-        let mut bucket_term_to_objects = IndexMap::new();
-        // PERF: Reuse set across all buckets to allocate less.
-        let mut bucket_terms = IndexSet::new();
-        // PERF: Reuse map across all objects to allocate less.
-        let mut object_terms = IndexMap::new();
-        // PERF: Reuse map across all fragments to allocate less.
-        let mut fragment_terms = HashMap::new();
 
         let mut kv_pool_lock = self.kv_pool.write().unwrap();
 
@@ -109,48 +105,87 @@ impl<'a> super::Executor<'a> {
             &KvStoreId::from_part(collection),
         );
 
-        let mut sst_writer = {
-            let fixme = "Compute this based on max_open_files and expected index size";
-            let target_sst_file_size: u64 = 256 * 1024 * 1024;
+        let sst_writers: ThreadLocal<RefCell<PerCollectionContext>> = ThreadLocal::new();
 
-            SstWriter::new(
-                &self.app_conf.store.kv,
-                target_sst_file_size,
-                &cf_options_default,
-                &cf_options_incompressible,
-            )
-        };
+        object_store
+            .bucket_prefixes()
+            .par_bridge()
+            .into_par_iter()
+            .try_for_each(|bucket_prefix| {
+                let ctx_cell = sst_writers.get_or(|| {
+                    let mut sst_writer = {
+                        let fixme = "Compute this based on max_open_files and expected index size";
+                        let target_sst_file_size: u64 = 256 * 1024 * 1024;
 
-        // Initialize empty SSTs.
-        sst_writer.init();
+                        // NOTE: `std::thread::ThreadId::as_u64` is unstable.
+                        let thread_id = rayon::current_thread_index()
+                            .expect("thread should be started by rayon");
 
-        for bucket_prefix in object_store.bucket_prefixes() {
-            let bucket_prefix = bucket_prefix?;
-            // println!("{:02x?}", bucket_prefix);
+                        SstWriter::new(
+                            &self.app_conf.store.kv,
+                            target_sst_file_size,
+                            thread_id,
+                            &cf_options_default,
+                            &cf_options_incompressible,
+                        )
+                    };
 
-            index_bucket(
-                collection,
-                collection_hash,
-                bucket_prefix,
-                &preprocessor,
-                &mut sst_writer,
-                &object_store,
-                &self.fst_pool,
-                &mut bucket_term_to_objects,
-                &mut bucket_terms,
-                &mut object_terms,
-                &mut fragment_terms,
-            );
+                    // Initialize empty SSTs.
+                    sst_writer.init();
 
-            sst_writer.rotate_ssts_if_necessary();
+                    RefCell::new(PerCollectionContext {
+                        sst_writer,
+                        bucket_term_to_objects: Default::default(),
+                        bucket_terms: Default::default(),
+                        object_terms: Default::default(),
+                        fragment_terms: Default::default(),
+                    })
+                });
+                let mut ctx = ctx_cell.borrow_mut();
 
-            bucket_count = bucket_count.saturating_add(1);
+                let bucket_prefix = bucket_prefix?;
+                // println!("{:02x?}", bucket_prefix);
+
+                index_bucket(
+                    collection,
+                    collection_hash,
+                    bucket_prefix,
+                    &preprocessor,
+                    &object_store,
+                    &self.fst_pool,
+                    &mut ctx,
+                );
+
+                ctx.sst_writer.rotate_ssts_if_necessary();
+
+                bucket_count.fetch_add(1, atomic::Ordering::Relaxed);
+
+                Result::<(), crate::Error>::Ok(())
+            })?;
+
+        // Rayon is done, and nothing borrows `writers` anymore, so consume it.
+        for sst_writer in sst_writers {
+            sst_writer.into_inner().sst_writer.finish(&kv_store);
         }
 
-        sst_writer.finish(&kv_store);
-
-        Ok(bucket_count)
+        Ok(bucket_count.into_inner())
     }
+}
+
+struct PerCollectionContext<'conf, 'db> {
+    sst_writer: SstWriter<'conf, 'db>,
+
+    // PERF: Reuse map across all buckets to allocate less.
+    bucket_term_to_objects: IndexMap<StoreTermHash, Vec<TermToIidsEntry>>,
+
+    // PERF: Reuse set across all buckets to allocate less.
+    bucket_terms: IndexSet<Box<[u8]>>,
+
+    // PERF: Reuse map across all objects to allocate less.
+    object_terms: IndexMap<StoreTermHash, (u8, Timestamp)>,
+
+    // PERF: Reuse map across all fragments to allocate less.
+    fragment_terms: HashMap<StoreTermHash, u8>,
 }
 
 fn index_bucket(
@@ -158,16 +193,12 @@ fn index_bucket(
     collection_hash: CollectionHash,
     bucket_prefix: Vec<u8>,
     preprocessor: &Preprocessor,
-    sst_writer: &mut SstWriter,
     object_store: &ObjectStore,
     fst_pool: &FstStorePool,
-    bucket_term_to_objects: &mut IndexMap<StoreTermHash, Vec<TermToIidsEntry>>,
-    bucket_terms: &mut IndexSet<Box<[u8]>>,
-    object_terms: &mut IndexMap<StoreTermHash, (u8, Timestamp)>,
-    fragment_terms: &mut HashMap<StoreTermHash, u8>,
+    ctx: &mut PerCollectionContext,
 ) {
-    assert!(bucket_term_to_objects.is_empty());
-    assert!(bucket_terms.is_empty());
+    assert!(ctx.bucket_term_to_objects.is_empty());
+    assert!(ctx.bucket_terms.is_empty());
 
     let bucket = BucketOwned::from(extract_bucket(&bucket_prefix));
     let bucket = Bucket::from(&bucket);
@@ -197,12 +228,12 @@ fn index_bucket(
             bucket_prefix_len,
             &mut new_object_iid,
             preprocessor,
-            sst_writer,
+            &mut ctx.sst_writer,
             object_store,
-            bucket_term_to_objects,
-            bucket_terms,
-            object_terms,
-            fragment_terms,
+            &mut ctx.bucket_term_to_objects,
+            &mut ctx.bucket_terms,
+            &mut ctx.object_terms,
+            &mut ctx.fragment_terms,
         );
 
         // object_count += 1;
@@ -219,7 +250,7 @@ fn index_bucket(
     // Store bucket-level Term-To-IIDs.
     {
         // Sort entries.
-        for entries in bucket_term_to_objects.values_mut() {
+        for entries in ctx.bucket_term_to_objects.values_mut() {
             entries.sort_by(|a, b| {
                 (a.tf().cmp(&b.tf()).reverse())
                     .then_with(|| a.timestamp().cmp(b.timestamp()).reverse())
@@ -227,10 +258,12 @@ fn index_bucket(
         }
 
         // Sort terms.
-        bucket_term_to_objects.sort_unstable_by_key(|term_hash, _| term_hash.to_kv_key_part());
+        ctx.bucket_term_to_objects
+            .sort_unstable_by_key(|term_hash, _| term_hash.to_kv_key_part());
 
         // Write entries.
-        sst_writer.set_bucket_term_to_objects(bucket, bucket_term_to_objects);
+        ctx.sst_writer
+            .set_bucket_term_to_objects(bucket, &mut ctx.bucket_term_to_objects);
     }
 
     let fixme = "write metas";
@@ -250,7 +283,7 @@ fn index_bucket(
         let fst_store = locked_fst_store.write().unwrap();
         let fst_repo = fst_store.to_repository();
 
-        fst_repo.set_pending(bucket_terms.drain(..));
+        fst_repo.set_pending(ctx.bucket_terms.drain(..));
 
         // Close FST store.
         // NOTE: FST is consolidated on drop.
