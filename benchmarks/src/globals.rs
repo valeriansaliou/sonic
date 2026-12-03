@@ -158,3 +158,9 @@ pub static SONIC_CONFS: LazyLock<Vec<(&str, PathBuf)>> = LazyLock::new(|| {
         })
         .collect::<Vec<_>>()
 });
+
+pub static NBUCKETS: LazyLock<Option<usize>> = LazyLock::new(|| {
+    std::env::var("NBUCKETS")
+        .map(|s| s.parse::<usize>().unwrap())
+        .ok()
+});

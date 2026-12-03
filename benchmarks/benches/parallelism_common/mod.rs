@@ -56,12 +56,6 @@ pub static NCHANNELS: LazyLock<usize> = LazyLock::new(|| {
     )
 });
 
-pub static NBUCKETS: LazyLock<Option<usize>> = LazyLock::new(|| {
-    std::env::var("NBUCKETS")
-        .map(|s| s.parse::<usize>().unwrap())
-        .ok()
-});
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -4,6 +4,7 @@
 // Copyright: 2026, Rémi Bardon <remi@remibardon.name>
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, atomic};
 
@@ -35,17 +36,16 @@ static SHARD_PATHS: LazyLock<Vec<PathBuf>> =
 /// chose to keep this benchmark as close to real-world production scenarios.
 const AVG_SHARD_SIZE: usize = 400 * 1024 * 1024; // 400MiB. Empirical value (first 16 shards average 375MiB).
 
-fn items_iter() -> impl Iterator<Item = WikipediaArticle> {
+fn items_iter() -> impl Iterator<Item = (usize, WikipediaArticle)> {
     let limit = if *TELEMETRY_ENABLED { Some(20) } else { None };
 
     (SHARD_PATHS.iter())
         .flat_map(iter_shard::<WikipediaArticle>)
         .take(limit.unwrap_or(usize::MAX))
+        .enumerate()
 }
 
 fn main() {
-    const BUCKET: &str = "default";
-
     // assert!(
     //     SONIC_CONFS.is_empty(),
     //     "This benchmark doesn’t support custom Sonic configurations (yet)."
@@ -124,6 +124,8 @@ fn main() {
     let mut object_counter: u32 = 0;
     let total_bytes = atomic::AtomicU64::new(0);
 
+    let nbuckets = constant!(NBUCKETS, default: 128);
+
     // Ingest corpus.
     let ((), ingest_duration) = timed!("ingest" {
         let ingest =
@@ -138,15 +140,19 @@ fn main() {
                     ..Default::default()
                 },
                 |sonic, item| {
+                    let (idx, item) = item;
+
                     // if item.id() == "5940150" {
                     //     dbg!(item.data());
                     // }
 
                     total_bytes.fetch_add(u64::try_from(item.data().len()).unwrap(), atomic::Ordering::Relaxed);
 
+                    let bucket = bucket(idx, nbuckets);
+
                     (sonic.push_with_options(
                         COLLECTION,
-                        BUCKET,
+                        bucket,
                         item.id(),
                         item.data(),
                         &[&Lang("eng"), &NoIndex],
@@ -217,5 +223,15 @@ impl BenchConfig {
             .unwrap()
             .try_deserialize::<BenchConfig>()
             .unwrap()
+    }
+}
+
+/// Pretend data is split across multiple buckets. It’s just for realism.
+pub fn bucket(index: usize, bucket_count: usize) -> Cow<'static, str> {
+    if bucket_count < 2 {
+        Cow::Borrowed("default")
+    } else {
+        let bucket_id = index % bucket_count;
+        Cow::Owned(format!("bucket:{bucket_id}"))
     }
 }
