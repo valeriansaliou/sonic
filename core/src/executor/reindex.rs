@@ -36,6 +36,9 @@ use crate::store::{
     GenericRocksDbStoreExt as _, IidIncr, StoreItemPart, StoreTermHash,
 };
 
+const NO_POISONING: &str = "Locks should never get poisoned. If they do, we should abort anyway.";
+const STORE_CREATED: &str = "Store should have been created.";
+
 // TODO: Factor all of this with existing KV store code.
 
 impl<'a> super::Executor<'a> {
@@ -61,13 +64,13 @@ impl<'a> super::Executor<'a> {
         // NOTE: At the moment of writing this it’s probably fine because KV and
         //   FST stores are accessed before the Object store but both guards are
         //   dropped before the latter is accessed.
-        let object_store = locked_object_store.write().unwrap();
+        let object_store = locked_object_store.write()?;
 
         let collection_hash = CollectionHash::from_part(collection);
 
         {
             // let start = std::time::Instant::now();
-            object_store.flush().unwrap();
+            object_store.flush()?;
             // eprintln!("Flush took {:.3?}", start.elapsed());
         }
 
@@ -81,20 +84,18 @@ impl<'a> super::Executor<'a> {
             true,
         );
 
-        let fixme = "Remove all unwraps";
-
-        let mut kv_pool_lock = self.kv_pool.write().unwrap();
+        let mut kv_pool_lock = self.kv_pool.write().expect(NO_POISONING);
 
         // Erase previously indexed data, if any.
         (self.kv_pool).erase_collection(collection, Some(&mut kv_pool_lock))?;
 
         let locked_kv_store = (self.kv_pool)
             .acquire(true, collection, Some(&mut kv_pool_lock))?
-            .unwrap();
+            .expect(STORE_CREATED);
 
         // Lock KV store to ensure no one else can open or read the store while
         // we recreate it.
-        let kv_store = locked_kv_store.write().unwrap();
+        let kv_store = locked_kv_store.write()?;
 
         // Free the KV pool lock so other collections can be used while we reindex this one.
         drop(kv_pool_lock);
@@ -154,7 +155,7 @@ impl<'a> super::Executor<'a> {
                     &object_store,
                     &self.fst_pool,
                     &mut ctx,
-                );
+                )?;
 
                 ctx.sst_writer.rotate_ssts_if_necessary();
 
@@ -196,7 +197,7 @@ fn index_bucket(
     object_store: &ObjectStore,
     fst_pool: &FstStorePool,
     ctx: &mut PerCollectionContext,
-) {
+) -> Result<(), crate::Error> {
     assert!(ctx.bucket_term_to_objects.is_empty());
     assert!(ctx.bucket_terms.is_empty());
 
@@ -219,7 +220,8 @@ fn index_bucket(
     // let mut start = std::time::Instant::now();
 
     for object_prefix in object_store.object_prefixes(bucket_prefix) {
-        let object_prefix: Vec<u8> = object_prefix.unwrap();
+        // If value is an error, it means the database is corrupted. Bail out.
+        let object_prefix: Vec<u8> = object_prefix?;
         // println!("{:02x?}", object_prefix);
 
         index_object(
@@ -234,7 +236,7 @@ fn index_bucket(
             &mut ctx.bucket_terms,
             &mut ctx.object_terms,
             &mut ctx.fragment_terms,
-        );
+        )?;
 
         // object_count += 1;
         // const PAGE_SIZE: u32 = 10_000;
@@ -268,19 +270,23 @@ fn index_bucket(
 
     let fixme = "write metas";
 
-    let mut fst_pool_lock = fst_pool.write().unwrap();
+    let mut fst_pool_lock = fst_pool.write().expect(NO_POISONING);
 
     // Erase previously indexed data, if any.
     fst_pool
         .erase_bucket(collection, bucket, Some(&mut fst_pool_lock))
-        .unwrap();
+        .unwrap_or_else(|error| {
+            crate::log!(error);
+            // Ignore the error. The FST will get overwritten or we’ll abort
+            // if there’s a real issue at the filesystem level.
+            0
+        });
 
     // Create bucket word graph.
-    if let Some(locked_fst_store) = fst_pool
-        .acquire(collection_hash, bucket, Some(&mut fst_pool_lock))
-        .unwrap()
+    if let Some(locked_fst_store) =
+        fst_pool.acquire(collection_hash, bucket, Some(&mut fst_pool_lock))?
     {
-        let fst_store = locked_fst_store.write().unwrap();
+        let fst_store = locked_fst_store.write()?;
         let fst_repo = fst_store.to_repository();
 
         fst_repo.set_pending(ctx.bucket_terms.drain(..));
@@ -293,6 +299,8 @@ fn index_bucket(
             Some(&mut fst_pool_lock),
         );
     }
+
+    Ok(())
 }
 
 fn index_object(
@@ -307,7 +315,7 @@ fn index_object(
     bucket_terms: &mut IndexSet<Box<[u8]>>,
     object_terms: &mut IndexMap<StoreTermHash, (u8, Timestamp)>,
     fragment_terms: &mut HashMap<StoreTermHash, u8>,
-) {
+) -> Result<(), crate::Error> {
     assert!(object_terms.is_empty());
 
     let object_oid: GenericOid<'_> = extract_object_oid(&object_prefix, bucket_prefix_len);
@@ -317,10 +325,23 @@ fn index_object(
     sst_writer.assign_object_iid(bucket, object_oid, object_iid);
 
     // Index object text if it exists.
-    if let Some(object_data) = object_store.get_object_data(&object_prefix).unwrap() {
+    if let Some(object_data) =
+        object_store
+            .get_object_data(&object_prefix)
+            .unwrap_or_else(|error| {
+                crate::log!(crate::Error::from(error));
+
+                // Ignore the error. Act as if the object text didn’t exist.
+                None
+            })
+    {
         let object_metadata = object_store
             .get_object_metadata(&object_prefix)
-            .unwrap()
+            .unwrap_or_else(|error| {
+                crate::log!(error);
+                // Ignore the error. It’s not that important if we don’t find the metadata.
+                None
+            })
             .unwrap_or_default();
         // println!(
         //     "{:02x?} -> {:?} ({:?})",
@@ -368,13 +389,23 @@ fn index_object(
         //   cloning `object_prefix`.
         let object_oid = GenericOidOwned::from(object_oid.as_str());
 
-        for fragment_prefix in object_store.fragment_prefixes(object_prefix) {
-            let fragment_prefix: Vec<u8> = fragment_prefix.unwrap();
+        'fragments: for fragment_prefix in object_store.fragment_prefixes(object_prefix) {
+            // If value is an error, it means the database is corrupted. Bail out.
+            let fragment_prefix: Vec<u8> = fragment_prefix?;
             // println!("{:02x?}", fragment_prefix);
 
-            let Some(data) = object_store.get_object_data(&fragment_prefix).unwrap() else {
-                tracing::warn!("Fragment has no data: {fragment_prefix:02x?}");
-                continue;
+            let data = match object_store.get_object_data(&fragment_prefix) {
+                Ok(Some(data)) => data,
+                Ok(None) => {
+                    tracing::warn!("Fragment has no data: {fragment_prefix:02x?}");
+                    continue 'fragments;
+                }
+                Err(error) => {
+                    crate::log!(crate::Error::from(error));
+
+                    // Ignore the error. Act as if the fragment didn’t exist.
+                    continue 'fragments;
+                }
             };
 
             // SAFETY: It was validated before, we just did an ownership dance.
@@ -395,7 +426,7 @@ fn index_object(
                 object_terms,
                 fragment_terms,
                 &mut term_to_fragment_iids,
-            );
+            )?;
         }
 
         // Store object-level Term-To-IIDs.
@@ -427,6 +458,8 @@ fn index_object(
 
     // Link terms -> object.
     merge_bucket_terms(bucket_term_to_objects, object_iid, object_terms);
+
+    Ok(())
 }
 
 fn merge_bucket_terms(
@@ -467,7 +500,7 @@ fn index_fragment(
     object_terms: &mut IndexMap<StoreTermHash, (u8, Timestamp)>,
     fragment_terms: &mut HashMap<StoreTermHash, u8>,
     term_to_fragment_iids: &mut IndexMap<StoreTermHash, Vec<TermToIidsEntry>>,
-) {
+) -> Result<(), crate::Error> {
     let fragment_oid = extract_fragment_oid(&fragment_prefix, object_prefix_len);
 
     let fragment_iid = new_fragment_iid();
@@ -476,7 +509,11 @@ fn index_fragment(
 
     let metadata = object_store
         .get_object_metadata(&fragment_prefix)
-        .unwrap()
+        .unwrap_or_else(|error| {
+            crate::log!(error);
+            // Ignore the error. It’s not that important if we don’t find the metadata.
+            None
+        })
         .unwrap_or_default();
     // println!(
     //     "{:02x?} -> {:?} ({:?})",
@@ -507,6 +544,8 @@ fn index_fragment(
             }
         }
     }
+
+    Ok(())
 }
 
 fn merge_object_terms(
