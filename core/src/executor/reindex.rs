@@ -36,6 +36,13 @@ use crate::store::{
     GenericRocksDbStoreExt as _, IidIncr, StoreItemPart, StoreTermHash,
 };
 
+/// This is an empirical value, which represents the average ratio between the
+/// size of the KV store compared to the Object store.
+///
+/// It highly depends on compression, data structure, etc. so it’s far from
+/// being exact, but it’s a good enough estimate for heuristics.
+const AVERAGE_KV_SIZE_RATIO: u8 = 2;
+
 const NO_POISONING: &str = "Locks should never get poisoned. If they do, we should abort anyway.";
 const STORE_CREATED: &str = "Store should have been created.";
 
@@ -115,8 +122,25 @@ impl<'a> super::Executor<'a> {
             .try_for_each(|bucket_prefix| {
                 let ctx_cell = sst_writers.get_or(|| {
                     let mut sst_writer = {
-                        let fixme = "Compute this based on max_open_files and expected index size";
-                        let target_sst_file_size: u64 = 256 * 1024 * 1024;
+                        let kv_conf = &self.app_conf.store.kv.database;
+
+                        let target_sst_file_size: u64 =
+                            match (kv_conf.max_open_files, kv_conf.target_file_size_base) {
+                                (Some(max_open_files), _) => {
+                                    let max_open_files: u64 =
+                                        u64::try_from(max_open_files.max(u64::MIN as i32)).unwrap();
+
+                                    let approximate_kv_index_size = object_store
+                                        .approximate_size()
+                                        .saturating_mul(u64::from(AVERAGE_KV_SIZE_RATIO));
+
+                                    approximate_kv_index_size.div_ceil(max_open_files)
+                                }
+                                (None, Some(target_file_size_base)) => {
+                                    target_file_size_base.saturating_mul(4)
+                                }
+                                (None, None) => 256 * 1024 * 1024, // 256 MiB
+                            };
 
                         // NOTE: `std::thread::ThreadId::as_u64` is unstable.
                         let thread_id = rayon::current_thread_index()

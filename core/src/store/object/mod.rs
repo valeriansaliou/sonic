@@ -190,6 +190,17 @@ impl ObjectStore {
             Err(error) => Err(crate::error::error!(error.to_string()).into()),
         }
     }
+
+    pub(crate) fn approximate_size(&self) -> u64 {
+        let start_key = &[u8::MIN];
+        // NOTE: &
+        let end_key = &[u8::MAX, u8::MAX];
+
+        self.database()
+            .get_approximate_sizes(&[rocksdb::Range::new(start_key, end_key)])
+            .into_iter()
+            .sum()
+    }
 }
 
 // MARK: - Repository
