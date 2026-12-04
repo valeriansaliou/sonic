@@ -11,6 +11,7 @@ use std::sync::{LazyLock, atomic};
 use sonic_benchmarks::huggingface::download::download_shards;
 use sonic_benchmarks::huggingface::load::iter_shard;
 use sonic_benchmarks::huggingface::wikipedia::WikipediaArticle;
+use sonic_benchmarks::util::logging::HumanBytes;
 use sonic_benchmarks::{prelude::*, timed};
 
 const COLLECTION: &str = "bench";
@@ -164,12 +165,13 @@ fn main() {
                 },
             )
             .unwrap();
-
-        tracing::info!("Ingested {object_counter} items.");
     });
 
     let total_bytes = total_bytes.into_inner();
-
+    tracing::info!(
+        "Ingested {:.1} ({object_counter} elems in {nbuckets} buckets) in {ingest_duration:.3?}.",
+        HumanBytes::from(total_bytes)
+    );
     tracing::info!(
         "Ingestion thrpt.: {:.1} Kelem/s ; {:.1} MiB/s",
         f64::from(object_counter) / ingest_duration.as_secs_f64() / 1000.,
@@ -177,17 +179,19 @@ fn main() {
     );
 
     // Build index.
-    let ((), index_duration) = timed!("index" {
+    let (bucket_count, index_duration) = timed!("index" {
         let control =
             SonicChannelControlBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &multiplexer)
                 .unwrap();
 
         control.set_recv_timeout(std::time::Duration::from_hours(1));
-        let bucket_count = control.reindexc(COLLECTION).unwrap();
-
-        tracing::info!("Indexed {bucket_count} buckets.");
+        control.reindexc(COLLECTION).unwrap()
     });
 
+    tracing::info!(
+        "Indexed {:.1} ({object_counter} elems in {bucket_count} buckets) in {index_duration:.3?}.",
+        HumanBytes::from(total_bytes)
+    );
     tracing::info!(
         "Indexing thrpt.: {:.1} Kelem/s ; {:.1} MiB/s",
         f64::from(object_counter) / index_duration.as_secs_f64() / 1000.,
