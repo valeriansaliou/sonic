@@ -203,6 +203,8 @@ fn main() {
         (total_bytes as f64) / (ingest_duration + index_duration).as_secs_f64() / (1024. * 1024.),
     );
 
+    ctx.print_index_size_if_enabled();
+
     tracing::info!("Done.");
 }
 
