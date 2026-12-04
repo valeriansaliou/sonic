@@ -43,6 +43,7 @@ pub mod prelude {
 
 pub struct RunContext {
     pub id: u16,
+    pub run_name: Option<String>,
     pub seed: LazyLock<u64>,
     pub addr: std::net::SocketAddr,
     pub password: String,
@@ -59,6 +60,7 @@ impl RunContext {
 
         Self {
             id: run_id,
+            run_name: None,
             seed: LazyLock::new(util::random::random_seed),
             addr: (std::net::Ipv6Addr::LOCALHOST, 1491 + run_id).into(),
             password: String::new(),
@@ -149,7 +151,7 @@ impl RunContext {
         tracing::debug!("Started Sonic");
 
         if let Some(profiling_mode) = profiling::PROFILING_MODE.as_ref() {
-            self.start_profiling(profiling_mode, profiling_output(None));
+            self.start_profiling(profiling_mode, profiling_output(self.run_name.as_deref()));
         }
         //
         //         self.wait_until_ready();

@@ -67,13 +67,6 @@ fn main() {
         },
     );
 
-    let mut ctx = RunContext::new(*AUTO_CLEANUP);
-
-    ctx.start_sonic(None, SONIC_BENCH_PASSWORD.to_owned(), |command| command);
-    ctx.wait_until_ready();
-
-    let multiplexer = SonicMultiplexer::new().unwrap();
-
     let (bench_conf_name, bench_conf) = {
         let (bench_conf_name, bench_conf_path) = {
             let bench_confs = BENCH_CONFS.as_slice();
@@ -88,8 +81,13 @@ fn main() {
         (bench_conf_name, BenchConfig::from_path(bench_conf_path))
     };
 
-    // let bench_name = format!("[bench={bench_conf_name}][sonic={sonic_conf_name}]");
-    let bench_name = format!("[bench={bench_conf_name}]");
+    let mut ctx = RunContext::new(*AUTO_CLEANUP);
+
+    ctx.run_name = Some(format!("[bench={bench_conf_name}]"));
+    ctx.start_sonic(None, SONIC_BENCH_PASSWORD.to_owned(), |command| command);
+    ctx.wait_until_ready();
+
+    let multiplexer = SonicMultiplexer::new().unwrap();
 
     {
         let control =
