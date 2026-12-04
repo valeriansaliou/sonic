@@ -101,7 +101,8 @@ fn main() {
             })
             .map(|level| EnvFilter::from_str(&level).expect("invalid log level"))
             .unwrap_or(EnvFilter::new("warn")),
-    );
+    )
+    .expect("logger initialization should succeed");
 
     let app_args = make_app_args();
 

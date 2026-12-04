@@ -25,7 +25,7 @@ impl LoggerConfig {
     /// Initialize the global tracing subscriber (usually with a more verbose
     /// level until the config is loaded).
     #[cfg_attr(feature = "telemetry", must_use = "Otel guard must be stored")]
-    pub fn init(level: EnvFilter) -> InitGuard {
+    pub fn init(level: EnvFilter) -> Result<InitGuard, sonic::Error> {
         let (filter, handle) = reload::Layer::new(level);
 
         // NOTE: We need a custom formatter because the default one adds ANSI
@@ -96,8 +96,7 @@ impl LoggerConfig {
         //             .with_log_directives("trace")
         //             .with_otel_trace_level(tracing::level_filters::LevelFilter::OFF)
         //             .with_span_events(FmtSpan::FULL)
-        //             .init_subscriber_ext(update_subscriber)
-        //             .unwrap();
+        //             .init_subscriber_ext(update_subscriber)?;
 
         let subscriber = tracing_subscriber::registry()
             .with(
@@ -132,8 +131,8 @@ impl LoggerConfig {
                 .with_otel_trace_level(tracing::level_filters::LevelFilter::OFF)
                 .with_span_events(FmtSpan::NEW | FmtSpan::EXIT);
 
-            // let layer = otel_tracing_config.build_layer().unwrap();
-            let filter_layer = otel_tracing_config.build_filter_layer().unwrap();
+            // let layer = otel_tracing_config.build_layer()?;
+            let filter_layer = otel_tracing_config.build_filter_layer()?;
 
             let otel_rsrc = otel_tracing_config
                 .otel_config
@@ -143,8 +142,8 @@ impl LoggerConfig {
                 .build();
 
             let tracer_provider =
-                otlp::traces::init_tracerprovider(otel_rsrc, otlp::traces::identity).unwrap();
-            init_propagator().unwrap();
+                otlp::traces::init_tracerprovider(otel_rsrc, otlp::traces::identity)?;
+            init_propagator()?;
             let trace_layer = tracing_opentelemetry::layer()
                 .with_error_records_to_exceptions(true)
                 .with_tracer(tracer_provider.tracer(otel_tracing_config.tracer_name.clone()));
@@ -169,7 +168,10 @@ impl LoggerConfig {
         );
 
         #[cfg(feature = "telemetry")]
-        otel_guard
+        return Ok(otel_guard);
+
+        #[cfg(not(feature = "telemetry"))]
+        Ok(())
     }
 
     /// Update the global tracing subscriber level (e.g. after loading the
