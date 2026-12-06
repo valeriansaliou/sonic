@@ -52,7 +52,8 @@ fn test_pipelining_works() {
         .pipeline(
             docs,
             PipeliningOptions {
-                pipelining_limit: 4,
+                // Ensures pipelining still works if limit is higher than command count.
+                pipelining_limit: 100,
                 ..Default::default()
             },
             |sonic, (i, doc)| (sonic.push(COLLECTION, BUCKET, "object", doc), i, ()),
