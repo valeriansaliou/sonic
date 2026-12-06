@@ -222,7 +222,7 @@ impl Drop for RunContext {
 
         // Print analytics if enabled.
         #[cfg(feature = "analysis")]
-        self.print_index_size_if_enabled();
+        self.print_index_size_if_enabled(None);
 
         // Kill Sonic.
         self.stop_sonic();

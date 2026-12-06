@@ -357,7 +357,7 @@ pub fn ingest_parallel_inner<T: Ingestable>(
         size = HumanBytes::from(ingested_bytes)
     );
 
-    ctx.print_index_size_if_enabled();
+    ctx.print_index_size_if_enabled(None);
 
     let (compact_duration, consolidate_duration) = {
         let compact_handle = std::thread::spawn({
