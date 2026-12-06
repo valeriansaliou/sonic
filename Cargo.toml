@@ -32,6 +32,9 @@ inherits = "release"
 debug = "line-tables-only"
 split-debuginfo = "unpacked"
 strip = false
+
+[profile.reldeb]
+inherits = "relwithdebinfo"
 debug-assertions = true
 overflow-checks = true
 

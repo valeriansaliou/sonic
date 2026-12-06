@@ -12,7 +12,7 @@ env:
 vars:
   CLEAN_ARGS_LIST: { ref: without .CLI_ARGS_LIST "--trace" "--debug" "--info" "--warn" "--offline" "--telemetry" }
   CLEAN_ARGS: { ref: .CLEAN_ARGS_LIST | join " " }
-  CARGO_PROFILE: { ref: env "CARGO_PROFILE" | default "relwithdebinfo" }
+  CARGO_PROFILE: { ref: env "CARGO_PROFILE" | default "reldeb" }
   WORKING_DIR: { ref: .ROOT_DIR }
   TELEMETRY_ENABLED: { ref: has "--telemetry" .CLI_ARGS_LIST }
   UTIL_GET_OPTIONAL_FEATURES:
@@ -121,7 +121,7 @@ tasks:
       CRITERION_HOME: '{{ .MAIN_WORKTREE_PATH }}/target/criterion'
       CARGO_PROFILE: { ref: .CARGO_PROFILE }
       SONIC_BIN: { ref: .SONIC_BIN }
-      RUSTFLAGS: '{{ if eq .CARGO_PROFILE "relwithdebinfo" }}-C force-frame-pointers=yes{{ end }}'
+      RUSTFLAGS: '{{ if (list "relwithdebinfo" "reldeb") | has .CARGO_PROFILE }}-C force-frame-pointers=yes{{ end }}'
 
   cargo-install:
     internal: true
