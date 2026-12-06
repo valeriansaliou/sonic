@@ -11,6 +11,7 @@ use std::sync::{LazyLock, atomic};
 use sonic_benchmarks::huggingface::download::download_shards;
 use sonic_benchmarks::huggingface::load::iter_shard;
 use sonic_benchmarks::huggingface::wikipedia::WikipediaArticle;
+use sonic_benchmarks::util::client_helpers::trigger_compact;
 use sonic_benchmarks::util::logging::HumanBytes;
 use sonic_benchmarks::{prelude::*, timed};
 
@@ -196,14 +197,38 @@ fn main() {
         (total_bytes as f64) / index_duration.as_secs_f64() / (1024. * 1024.),
     );
 
-    #[rustfmt::skip]
+    ctx.print_index_size_if_enabled(Some("kv"));
+
+    // Compact index.
+    let ((), compact_duration) = timed!("compact" {
+        let control =
+            SonicChannelControlBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &multiplexer)
+                .unwrap();
+
+        control.set_recv_timeout(std::time::Duration::from_hours(1));
+        trigger_compact(&control, &[COLLECTION]).unwrap();
+    });
+
+    ctx.print_index_size_if_enabled(Some("kv"));
+
     tracing::info!(
-        "Total thrpt.: {:.1} Kelem/s ; {:.1} MiB/s",
-        f64::from(object_counter) / (ingest_duration + index_duration).as_secs_f64() / 1000.,
-        (total_bytes as f64) / (ingest_duration + index_duration).as_secs_f64() / (1024. * 1024.),
+        "Compacted {:.1} ({object_counter} elems in {bucket_count} buckets) in {compact_duration:.3?}.",
+        HumanBytes::from(total_bytes)
+    );
+    tracing::info!(
+        "Compacting thrpt.: {:.1} Kelem/s ; {:.1} MiB/s",
+        f64::from(object_counter) / compact_duration.as_secs_f64() / 1000.,
+        (total_bytes as f64) / compact_duration.as_secs_f64() / (1024. * 1024.),
     );
 
-    ctx.print_index_size_if_enabled(None);
+    let total_duration = ingest_duration + index_duration + compact_duration;
+
+    #[rustfmt::skip]
+    tracing::info!(
+        "Total thrpt.: {:.1} Kelem/s ; {:.1} MiB/s ({total_duration:.3?})",
+        f64::from(object_counter) / total_duration.as_secs_f64() / 1000.,
+        (total_bytes as f64) / total_duration.as_secs_f64() / (1024. * 1024.),
+    );
 
     tracing::info!("Done.");
 }
