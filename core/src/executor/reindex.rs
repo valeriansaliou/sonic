@@ -76,10 +76,21 @@ impl<'a> super::Executor<'a> {
 
         let collection_hash = CollectionHash::from_part(collection);
 
+        // Flush the Object store in case some data hasn’t been written to disk yet.
+        // It shouldn’t happen during bulk ingestions, but in a real world situation
+        // one might run a `PUSH` before `REINDEX` so we better flush to be sure.
         {
             // let start = std::time::Instant::now();
             object_store.flush()?;
-            // eprintln!("Flush took {:.3?}", start.elapsed());
+            // eprintln!("Object store flush took {:.3?}", start.elapsed());
+        }
+
+        // Compact the Object store to iterate and read more efficiently.
+        // PERF: Benchmarks show a 30% speed improvement when the Object store is compacted.
+        {
+            // let start = std::time::Instant::now();
+            object_store.compact_range(None, None)?;
+            // eprintln!("Object store compaction took {:.3?}", start.elapsed());
         }
 
         let bucket_count = atomic::AtomicU64::new(0);

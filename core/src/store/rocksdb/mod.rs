@@ -13,11 +13,11 @@ use std::ops::Range;
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
-use crate::Context as _;
 use crate::Leveled;
 use crate::config::RocksDbDatabaseConfig;
 use crate::store::Bucket;
 use crate::store::generic::GenericStore;
+use crate::{AttachResult as _, Context as _};
 
 pub(crate) use self::util::Direction;
 
@@ -173,6 +173,8 @@ pub(super) trait GenericRocksDbStore: GenericStore + GenericRocksDbStorePub {
 pub(crate) trait GenericRocksDbStoreExt {
     fn flush(&self) -> Result<(), crate::Error>;
 
+    fn compact_range(&self, start: Option<&[u8]>, end: Option<&[u8]>) -> Result<(), crate::Error>;
+
     #[allow(dead_code, reason = "Helpful to have around during debugging")]
     fn dump_levels(&self);
 }
@@ -181,6 +183,18 @@ impl<Store: GenericRocksDbStore> GenericRocksDbStoreExt for Store {
     #[inline]
     fn flush(&self) -> Result<(), crate::Error> {
         GenericRocksDbStore::flush(self)
+    }
+
+    #[warn(dead_code)]
+    fn compact_range(&self, start: Option<&[u8]>, end: Option<&[u8]>) -> Result<(), crate::Error> {
+        self.database().compact_range(start, end);
+
+        let wait_opts = rocksdb::WaitForCompactOptions::default();
+
+        self.database()
+            .wait_for_compact(&wait_opts)
+            .attach(crate::fields!(?start, ?end))
+            .context("Failed compaction")
     }
 
     fn dump_levels(&self) {
