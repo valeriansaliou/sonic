@@ -66,7 +66,7 @@ impl<Store> LockedStore<Store> {
     pub fn read<'a>(&'a self) -> Result<UnwrappedReadGuard<'a, Store>, crate::Error> {
         match UnwrappedReadGuard::new(&self.0) {
             Some(guard) => Ok(guard),
-            None => Err(crate::Error::from(crate::error::warning!(
+            None => Err(crate::Error::from(crate::warning!(
                 "Pool entries should be deleted at the same time as stores are nulled out"
             ))),
         }
@@ -76,7 +76,7 @@ impl<Store> LockedStore<Store> {
     pub fn write<'a>(&'a self) -> Result<UnwrappedWriteGuard<'a, Store>, crate::Error> {
         match UnwrappedWriteGuard::new(&self.0) {
             Some(guard) => Ok(guard),
-            None => Err(crate::Error::from(crate::error::warning!(
+            None => Err(crate::Error::from(crate::warning!(
                 "Pool entries should be deleted at the same time as stores are nulled out"
             ))),
         }

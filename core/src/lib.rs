@@ -42,7 +42,6 @@ pub use tracing_error;
 pub use whatlang;
 
 pub use self::config::Config;
-pub(crate) use self::error::warning;
 pub use self::error::{
     AttachResult, Attachable, Context, Error, Leveled, LeveledError, TracedError,
 };

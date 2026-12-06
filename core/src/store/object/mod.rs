@@ -187,7 +187,7 @@ impl ObjectStore {
 
         match FragmentMetadata::read_from_bytes(&bytes) {
             Ok(meta) => Ok(Some(meta)),
-            Err(error) => Err(crate::error::error!(error.to_string()).into()),
+            Err(error) => Err(crate::error!(error.to_string()).into()),
         }
     }
 

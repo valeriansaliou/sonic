@@ -171,11 +171,6 @@ pub struct LeveledError<E = anyhow::Error> {
 
 impl<E> LeveledError<E> {
     #[inline]
-    pub(crate) const fn new(level: tracing::Level, error: E) -> Self {
-        Self { level, error }
-    }
-
-    #[inline]
     pub const fn warn(inner: E) -> Self {
         LeveledError {
             level: tracing::Level::WARN,
@@ -372,19 +367,19 @@ macro_rules! fields {
     };
 }
 
+#[macro_export]
 macro_rules! error {
     ($($tt:tt)+) => {
-        crate::LeveledError::new(tracing::Level::ERROR, anyhow::anyhow!($($tt)+))
+        $crate::LeveledError::error(anyhow::anyhow!($($tt)+))
     };
 }
-pub(crate) use error;
 
+#[macro_export]
 macro_rules! warning {
     ($($tt:tt)+) => {
-        crate::LeveledError::new(tracing::Level::WARN, anyhow::anyhow!($($tt)+))
+        $crate::LeveledError::warn(anyhow::anyhow!($($tt)+))
     };
 }
-pub(crate) use warning;
 
 // NOTE: This is a macro (and not a method on `SonicError`) so the callsite
 //   is correct.

@@ -175,15 +175,13 @@ impl ChannelCommandBase {
 
     /// Parses a `"`-delimited text part (e.g. `"example"`), advancing the
     /// iterator until the end of it.
-    pub fn parse_text_part(str: &str) -> Option<(String, &str)> {
+    pub fn parse_text_part(str: &str) -> Result<Option<(String, &str)>, sonic::Error> {
         if !str.starts_with(TEXT_PART_BOUNDARY as char) {
-            tracing::warn!("Invalid text part: {str:?}");
-            return None;
+            return Err(sonic::warning!("Invalid text part: {str:?}").into());
         }
 
         let Some(end_index) = find_next_text_part_boundary(&str[1..]) else {
-            tracing::warn!("Invalid text part: {str:?}");
-            return None;
+            return Err(sonic::warning!("Invalid text part: {str:?}").into());
         };
 
         let (text, rest) = str.split_at(
@@ -201,9 +199,9 @@ impl ChannelCommandBase {
         // NOTE: We only trim now as unescaping might reveal more whitespaces
         //   and cause the string to become empty.
         if !escaped_text.trim().is_empty() {
-            Some((escaped_text, rest))
+            Ok(Some((escaped_text, rest)))
         } else {
-            None
+            Ok(None)
         }
     }
 
@@ -369,8 +367,13 @@ impl ChannelCommandSearch {
             }
         };
 
-        let Some((text, mut rest)) = ChannelCommandBase::parse_text_part(rest) else {
-            return Err(invalid_format());
+        let (text, mut rest) = match ChannelCommandBase::parse_text_part(rest) {
+            Ok(Some((text, rest))) => (text, rest),
+            Ok(None) => return Err(invalid_format()),
+            Err(error) => {
+                sonic::log!(error);
+                return Err(invalid_format());
+            }
         };
 
         if !rest.is_empty() {
@@ -506,12 +509,13 @@ impl ChannelCommandSearch {
             }
         };
 
-        let Some((text, rest)) = ChannelCommandBase::parse_text_part(rest) else {
-            return Err(invalid_format());
-        };
-
-        if !rest.is_empty() {
-            return Err(invalid_format());
+        let (text, rest) = match ChannelCommandBase::parse_text_part(rest) {
+            Ok(Some((text, rest))) => (text, rest),
+            Ok(None) => return Err(invalid_format()),
+            Err(error) => {
+                sonic::log!(error);
+                return Err(invalid_format());
+            }
         };
 
         // Generate command identifier
@@ -823,8 +827,15 @@ impl ChannelCommandIngest {
             }
         };
 
-        let Some((text, mut rest)) = ChannelCommandBase::parse_text_part(rest) else {
-            return Err(invalid_format());
+        let (text, mut rest) = match ChannelCommandBase::parse_text_part(rest) {
+            Ok(Some((text, rest))) => (text, rest),
+            Ok(None) => {
+                return ChannelCommandBase::commit_ok_operation(|| Ok(()));
+            }
+            Err(error) => {
+                sonic::log!(&error);
+                return Err(invalid_format());
+            }
         };
 
         if !rest.is_empty() {
