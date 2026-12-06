@@ -32,9 +32,10 @@ use crate::store::kv::{IidToTermsEntry, KvStore, KvStoreId, TermToIidsEntry, Tim
 use crate::store::object::keys::{extract_bucket, extract_fragment_oid, extract_object_oid};
 use crate::store::object::{FragmentMetadata, ObjectStore};
 use crate::store::{
-    Bucket, BucketOwned, CollectionHash, GenericIid, GenericOid, GenericOidOwned,
-    GenericRocksDbStoreExt as _, IidIncr, StoreItemPart, StoreTermHash,
+    Bucket, BucketOwned, CollectionHash, FragmentCount, GenericIid, GenericOid, GenericOidOwned,
+    GenericRocksDbStoreExt as _, IidIncr, ObjectCount, StoreItemPart, StoreTermHash,
 };
+use crate::util::u64_to_i64_lossy;
 
 /// This is an empirical value, which represents the average ratio between the
 /// size of the KV store compared to the Object store.
@@ -240,7 +241,7 @@ fn index_bucket(
         }
     };
 
-    // let mut object_count: usize = 0;
+    let mut object_count: u64 = 0;
     // let mut start = std::time::Instant::now();
 
     for object_prefix in object_store.object_prefixes(bucket_prefix) {
@@ -262,7 +263,7 @@ fn index_bucket(
             &mut ctx.fragment_terms,
         )?;
 
-        // object_count += 1;
+        object_count += 1;
         // const PAGE_SIZE: u32 = 10_000;
         // if object_count.is_multiple_of(crate::util::u32_to_usize(PAGE_SIZE)) {
         //     let elapsed = std::mem::replace(&mut start, std::time::Instant::now()).elapsed();
@@ -292,7 +293,11 @@ fn index_bucket(
             .set_bucket_term_to_objects(bucket, &mut ctx.bucket_term_to_objects);
     }
 
-    let fixme = "write metas";
+    ctx.sst_writer.set_bucket_metas(
+        bucket,
+        ObjectCount::new(u64_to_i64_lossy(object_count)),
+        IidIncr::from(object_count),
+    );
 
     let mut fst_pool_lock = fst_pool.write().expect(NO_POISONING);
 
@@ -403,7 +408,7 @@ fn index_object(
     let object_prefix_len = object_prefix.len();
 
     // Index fragments.
-    {
+    let fragment_count: u64 = {
         let mut term_to_fragment_iids: IndexMap<StoreTermHash, Vec<TermToIidsEntry>> =
             IndexMap::new();
 
@@ -412,6 +417,8 @@ fn index_object(
         //   contained in it), so cloning `object_oid` is always cheaper than
         //   cloning `object_prefix`.
         let object_oid = GenericOidOwned::from(object_oid.as_str());
+
+        let mut fragment_count = 0u64;
 
         'fragments: for fragment_prefix in object_store.fragment_prefixes(object_prefix) {
             // If value is an error, it means the database is corrupted. Bail out.
@@ -451,6 +458,8 @@ fn index_object(
                 fragment_terms,
                 &mut term_to_fragment_iids,
             )?;
+
+            fragment_count += 1;
         }
 
         // Store object-level Term-To-IIDs.
@@ -469,7 +478,9 @@ fn index_object(
             // Write entries.
             sst_writer.set_object_term_to_fragments(bucket, object_iid, &mut term_to_fragment_iids);
         }
-    }
+
+        fragment_count
+    };
 
     // Link object -> terms.
     sst_writer.set_iid_to_terms(
@@ -482,6 +493,15 @@ fn index_object(
 
     // Link terms -> object.
     merge_bucket_terms(bucket_term_to_objects, object_iid, object_terms);
+
+    if fragment_count > 0 {
+        sst_writer.set_object_metas(
+            bucket,
+            object_iid,
+            FragmentCount::new(u64_to_i64_lossy(fragment_count)),
+            IidIncr::from(fragment_count),
+        );
+    }
 
     Ok(())
 }

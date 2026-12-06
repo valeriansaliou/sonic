@@ -10,7 +10,9 @@ use indexmap::IndexMap;
 
 use crate::config::KvStoreConfig;
 use crate::store::kv::{INCOMPRESSIBLE_CF_NAME, IidToTermsEntry, KvStore, TermToIidsEntry, keys};
-use crate::store::{Bucket, GenericIid, GenericOid, StoreTermHash};
+use crate::store::{
+    Bucket, FragmentCount, GenericIid, GenericOid, IidIncr, ObjectCount, StoreTermHash,
+};
 
 pub(crate) struct SstWriter<'conf, 'db> {
     kv_store_path: &'conf Path,
@@ -268,6 +270,47 @@ impl<'conf, 'db> SstWriter<'conf, 'db> {
                 entries.as_bytes(),
             );
         }
+    }
+
+    pub(crate) fn set_bucket_metas(
+        &mut self,
+        bucket: Bucket<'_>,
+        object_count: ObjectCount,
+        iid_incr: IidIncr,
+    ) {
+        use zerocopy::IntoBytes as _;
+
+        sst_put(
+            &mut self.sst_per_iid,
+            keys::ObjectIidIncr { bucket },
+            iid_incr.as_bytes(),
+        );
+        sst_put(
+            &mut self.sst_per_iid,
+            keys::ObjectCount { bucket },
+            object_count.as_bytes(),
+        );
+    }
+
+    pub(crate) fn set_object_metas(
+        &mut self,
+        bucket: Bucket<'_>,
+        object_iid: GenericIid,
+        fragment_count: FragmentCount,
+        iid_incr: IidIncr,
+    ) {
+        use zerocopy::IntoBytes as _;
+
+        sst_put(
+            &mut self.sst_per_iid,
+            keys::FragmentIidIncr { bucket, object_iid },
+            iid_incr.as_bytes(),
+        );
+        sst_put(
+            &mut self.sst_per_iid,
+            keys::ObjectFragmentCount { bucket, object_iid },
+            fragment_count.as_bytes(),
+        );
     }
 }
 

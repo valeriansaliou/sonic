@@ -123,6 +123,10 @@ pub(crate) fn u32_to_usize(value: u32) -> usize {
     value as usize
 }
 
+pub(crate) fn u64_to_i64_lossy(value: u64) -> i64 {
+    value.min(i64::MAX as u64) as i64
+}
+
 pub(crate) fn u128_to_i128_lossy(value: u128) -> i128 {
     value.min(i128::MAX as u128) as i128
 }

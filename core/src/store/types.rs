@@ -447,6 +447,13 @@ impl ObjectCount {
 
 crate::util::impl_transparent_wrapper_utils!(Debug for ObjectCount(i64));
 
+impl ObjectCount {
+    #[inline]
+    pub(crate) const fn new(value: i64) -> Self {
+        Self(little_endian::I64::new(value))
+    }
+}
+
 // MARK: FragmentCount counter
 
 #[derive(zerocopy::FromBytes, zerocopy::Immutable, zerocopy::KnownLayout)]
@@ -465,6 +472,13 @@ impl FragmentCount {
 }
 
 crate::util::impl_transparent_wrapper_utils!(Debug for FragmentCount(i64));
+
+impl FragmentCount {
+    #[inline]
+    pub(crate) const fn new(value: i64) -> Self {
+        Self(little_endian::I64::new(value))
+    }
+}
 
 // MARK: - Tests
 
