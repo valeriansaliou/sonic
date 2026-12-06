@@ -147,14 +147,21 @@ impl Transport for SonicStream {
             return Ok(0);
         }
 
-        match self.stream.write_all(&self.write_buf) {
-            Ok(()) => {
-                let written = self.write_buf.len();
-                self.write_buf.clear();
-                Ok(written)
+        use bytes::Buf as _;
+
+        let mut written = 0;
+        while !self.write_buf.is_empty() {
+            match self.stream.write(&self.write_buf) {
+                Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
+                Ok(n) => {
+                    self.write_buf.advance(n);
+                    written += n;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
             }
-            Err(err) => Err(err),
         }
+        Ok(written)
     }
 }
 
@@ -211,5 +218,59 @@ impl<'a> Drop for Lines<'a> {
         if self.processed_lines > 1 {
             log_debug!("Processed {} lines at once", self.processed_lines);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{ErrorKind, Read};
+    use std::net::{Shutdown, TcpListener};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn partial_writes_are_not_repeated_after_would_block() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        socket.set_nonblocking(true).unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let expected = b"PING\r\n".repeat(4 * 1024 * 1024);
+        let mut transport = SonicStream {
+            stream: TcpStream::from_std(socket),
+            write_buf: bytes::BytesMut::from(expected.as_slice()),
+            read_buf: bytes::BytesMut::new(),
+        };
+
+        // Keep the peer idle until the socket fills, forcing a short write.
+        assert_eq!(
+            transport.flush_writes().unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
+        assert!(transport.has_buffered_writes());
+        assert!(transport.write_buf.len() < expected.len());
+
+        let reader = std::thread::spawn(move || {
+            let mut received = Vec::new();
+            peer.read_to_end(&mut received).unwrap();
+            received
+        });
+        let started = Instant::now();
+        while transport.has_buffered_writes() {
+            assert!(started.elapsed() < Duration::from_secs(5));
+            match transport.flush_writes() {
+                Ok(_) => {}
+                Err(error) if error.kind() == ErrorKind::WouldBlock => std::thread::yield_now(),
+                Err(error) => panic!("{error}"),
+            }
+        }
+        assert_eq!(transport.flush_writes().unwrap(), 0);
+        transport.stream.shutdown(Shutdown::Write).unwrap();
+        let received = reader.join().unwrap();
+        assert_eq!(received.len(), expected.len());
+        assert!(
+            received == expected,
+            "Received bytes differ from queued commands"
+        );
     }
 }
