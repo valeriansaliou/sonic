@@ -10,7 +10,7 @@ now some pieces still need some polishing.
 - **Performant**: TCP streams are multiplexed using OS event queues
   (via [`mio`]) for optimal performance. Parsing is also minimal and aborts
   early to avoid needless computations.
-- **Lighweight**: The library has only 7 dependencies, which are either
+- **Lightweight**: The library has only 7 dependencies, which are either
   essential or adding good performance benefits.
 - **Almost inert when idle**: If no message should be sent and if no message is
   expected, `sonic_client` doesn’t execute a single line of code. No CPU time
@@ -53,7 +53,7 @@ a `"` breaks request parsing and causes ingestion to fail.
 [sonic_client] by [@FrontMage] was also recommended by Sonic’s README, but while
 using it we noticed it logs passwords on `START` (!). In addition, the README
 says the crate is under development but last commit was made on Apr 11, 2019 so
-it’s safe to assume the crate is abandonned.
+it’s safe to assume the crate is abandoned.
 
 [sonic_client]: https://github.com/FrontMage/sonic_client
 [@FrontMage]: https://github.com/FrontMage
@@ -63,7 +63,7 @@ the official Rust client. This will ensure its lifetime aligns with Sonic’s,
 and tests will ensure it always works (and at scale).
 
 After reaching out to [@FrontMage], he transferred us the ownership of his
-(abandonned) crate so we can reuse the name and avoid confusing situations.
+(abandoned) crate so we can reuse the name and avoid confusing situations.
 This is why this crate is published as [pkg:cargo/sonic_client].
 
 [pkg:cargo/sonic_client]: https://crates.io/crates/sonic_client "“sonic_client” on crates.io"

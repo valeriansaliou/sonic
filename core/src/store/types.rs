@@ -20,7 +20,7 @@ impl StoreObjectIid {
     }
 
     // NOTE: We went for `into_inner` here instead of marking `.0` `pub(super)`
-    //   so it’s easier to identify call sites and keep constuction via `From`.
+    //   so it’s easier to identify call sites and keep construction via `From`.
     #[inline]
     pub(super) const fn into_inner(self) -> u32 {
         self.0
@@ -57,7 +57,7 @@ impl_u32_wrapper_utils!(StoreTermHash);
 
 impl StoreTermHash {
     // NOTE: We went for `into_inner` here instead of marking `.0` `pub(super)`
-    //   so it’s easier to identify call sites and keep constuction via `From`.
+    //   so it’s easier to identify call sites and keep construction via `From`.
     #[inline]
     pub(super) const fn into_inner(self) -> u32 {
         self.0
