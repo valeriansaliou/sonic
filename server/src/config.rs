@@ -258,7 +258,7 @@ pub struct BulkLoadPresetOptions {
     #[serde(default, with = "sonic::util::serde::none_string_as_none")]
     pub constraint: Option<BulkLoadConstraint>,
 
-    #[serde(default)]
+    #[serde(default, alias = "wal")]
     pub write_ahead_log: Option<bool>,
 }
 
