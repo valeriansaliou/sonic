@@ -37,7 +37,7 @@ pub struct SonicStream {
 
     /// Buffer for bytes to send to the server.
     ///
-    /// Messages are sent by the main event loop. To avoid unnnecessary
+    /// Messages are sent by the main event loop. To avoid unnecessary
     /// allocations, this buffer holds all data to send during the next cycle
     /// (for this connection).
     write_buf: bytes::BytesMut,

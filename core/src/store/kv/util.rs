@@ -118,7 +118,7 @@ fn prepend_u32_list(
 
     let mut res: Vec<u8> = Vec::with_capacity(current.len() + operands_total_len);
 
-    // PERF: This is just a fancy way to preprend without extra allocation nor
+    // PERF: This is just a fancy way to prepend without extra allocation nor
     //   reverse iteration.
     let mut cursor = operands_total_len;
     res.extend_from_slice(vec![0; cursor].as_slice());

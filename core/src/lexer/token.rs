@@ -594,7 +594,7 @@ pub mod preprocessor {
 
         pub(super) normalized: &'s str,
 
-        /// Marker to differenciate special tokens (like email addresses), which
+        /// Marker to differentiate special tokens (like email addresses), which
         /// should be processed differently, (like disabling fuzzy matching
         /// during search queries).
         pub(super) kind: TokenKind,
