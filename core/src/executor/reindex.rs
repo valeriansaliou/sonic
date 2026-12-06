@@ -353,19 +353,26 @@ fn index_object(
 
     sst_writer.assign_object_iid(bucket, object_oid, object_iid);
 
-    // Index object text if it exists.
-    if let Some(object_data) =
-        object_store
-            .get_object_data(&object_prefix)
-            .unwrap_or_else(|error| {
-                crate::log!(crate::Error::from(error));
+    let mut read_opts = rocksdb::ReadOptions::default();
+    // PERF: Never set `fill_cache` to `false` here: benchmarks show a 3× slowdown!
+    read_opts.fill_cache(true);
+    // PERF: Auto read-ahead is good enough for our use case.
+    read_opts.set_auto_readahead_size(true);
+    // PERF: Async I/O is unnecessary: we have a high throughput.
+    read_opts.set_async_io(false);
 
-                // Ignore the error. Act as if the object text didn’t exist.
-                None
-            })
+    // Index object text if it exists.
+    if let Some(object_data) = object_store
+        .get_object_data(&object_prefix, &read_opts)
+        .unwrap_or_else(|error| {
+            crate::log!(crate::Error::from(error));
+
+            // Ignore the error. Act as if the object text didn’t exist.
+            None
+        })
     {
         let object_metadata = object_store
-            .get_object_metadata(&object_prefix)
+            .get_object_metadata(&object_prefix, &read_opts)
             .unwrap_or_else(|error| {
                 crate::log!(error);
                 // Ignore the error. It’s not that important if we don’t find the metadata.
@@ -425,7 +432,7 @@ fn index_object(
             let fragment_prefix: Vec<u8> = fragment_prefix?;
             // println!("{:02x?}", fragment_prefix);
 
-            let data = match object_store.get_object_data(&fragment_prefix) {
+            let data = match object_store.get_object_data(&fragment_prefix, &read_opts) {
                 Ok(Some(data)) => data,
                 Ok(None) => {
                     tracing::warn!("Fragment has no data: {fragment_prefix:02x?}");
@@ -457,6 +464,7 @@ fn index_object(
                 object_terms,
                 fragment_terms,
                 &mut term_to_fragment_iids,
+                &read_opts,
             )?;
 
             fragment_count += 1;
@@ -544,6 +552,7 @@ fn index_fragment(
     object_terms: &mut IndexMap<StoreTermHash, (u8, Timestamp)>,
     fragment_terms: &mut HashMap<StoreTermHash, u8>,
     term_to_fragment_iids: &mut IndexMap<StoreTermHash, Vec<TermToIidsEntry>>,
+    read_opts: &rocksdb::ReadOptions,
 ) -> Result<(), crate::Error> {
     let fragment_oid = extract_fragment_oid(&fragment_prefix, object_prefix_len);
 
@@ -552,7 +561,7 @@ fn index_fragment(
     sst_writer.assign_fragment_iid(bucket, object_oid, object_iid, fragment_oid, fragment_iid);
 
     let metadata = object_store
-        .get_object_metadata(&fragment_prefix)
+        .get_object_metadata(&fragment_prefix, read_opts)
         .unwrap_or_else(|error| {
             crate::log!(error);
             // Ignore the error. It’s not that important if we don’t find the metadata.

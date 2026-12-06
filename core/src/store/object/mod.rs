@@ -163,17 +163,19 @@ impl ObjectStore {
     pub fn get_object_data<'a>(
         &'a self,
         object_prefix: &[u8],
+        opts: &rocksdb::ReadOptions,
     ) -> Result<Option<impl AsRef<[u8]> + use<'a>>, rocksdb::Error> {
         let mut key = Vec::with_capacity(object_prefix.len() + 1);
         key.extend_from_slice(object_prefix);
         key.push(keys::discriminators::object::DATA);
 
-        self.database().get_pinned(key)
+        self.database().get_pinned_opt(key, opts)
     }
 
     pub fn get_object_metadata(
         &self,
         object_prefix: &[u8],
+        opts: &rocksdb::ReadOptions,
     ) -> Result<Option<FragmentMetadata>, crate::Error> {
         use zerocopy::FromBytes as _;
 
@@ -181,7 +183,7 @@ impl ObjectStore {
         key.extend_from_slice(object_prefix);
         key.push(keys::discriminators::object::METADATA);
 
-        let Some(bytes) = self.database().get(key)? else {
+        let Some(bytes) = self.database().get_pinned_opt(key, opts)? else {
             return Ok(None);
         };
 
