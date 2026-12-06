@@ -33,7 +33,7 @@ pub static PROFILING_MODE: LazyLock<Option<ProfilingMode>> =
 pub static SONIC_BENCH_TRACES_PATH: LazyLock<PathBuf> = LazyLock::new(|| {
     let path = std::path::Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/target/tmp/bench-traces",
+        "/../target/tmp/bench-traces",
     ))
     .to_path_buf();
 
