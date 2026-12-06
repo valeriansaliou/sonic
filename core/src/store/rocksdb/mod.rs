@@ -172,12 +172,36 @@ pub(super) trait GenericRocksDbStore: GenericStore + GenericRocksDbStorePub {
 
 pub(crate) trait GenericRocksDbStoreExt {
     fn flush(&self) -> Result<(), crate::Error>;
+
+    #[allow(dead_code, reason = "Helpful to have around during debugging")]
+    fn dump_levels(&self);
 }
 
 impl<Store: GenericRocksDbStore> GenericRocksDbStoreExt for Store {
     #[inline]
     fn flush(&self) -> Result<(), crate::Error> {
         GenericRocksDbStore::flush(self)
+    }
+
+    fn dump_levels(&self) {
+        if Self::kind() != "KV" {
+            return;
+        }
+
+        let db = self.database();
+
+        // Per-level file counts and sizes
+        if let Ok(Some(stats)) = db.property_value("rocksdb.levelstats") {
+            println!("{stats}");
+        }
+        // Full stats, including compaction stats
+        if let Ok(Some(stats)) = db.property_value("rocksdb.stats") {
+            println!("{stats}");
+        }
+        // Per-file level / size / key range
+        for f in db.live_files().unwrap() {
+            println!("L{} {} {} bytes", f.level, f.name, f.size);
+        }
     }
 }
 

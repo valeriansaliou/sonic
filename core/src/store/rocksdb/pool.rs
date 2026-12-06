@@ -411,6 +411,8 @@ impl<Store: GenericRocksDbStore> GenericKvStorePool<Store> {
                 continue 'stores;
             };
 
+            // store.dump_levels();
+
             // Compact whole range of keys (we can hardly predict the range here).
             store.database().compact_range::<&[u8], &[u8]>(None, None);
 
@@ -419,6 +421,8 @@ impl<Store: GenericRocksDbStore> GenericKvStorePool<Store> {
             if let Err(error) = store.database().wait_for_compact(&wait_opts) {
                 errors.push((*store_id, error.into()));
             }
+
+            // store.dump_levels();
 
             // Give a bit of time to other threads before continuing
             // PERF: Compactions can take a very long time, and collections are
