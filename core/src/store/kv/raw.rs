@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 
+use crate::Context as _;
 use crate::config::KvStoreConfig;
 use crate::store::kv::{INCOMPRESSIBLE_CF_NAME, IidToTermsEntry, KvStore, TermToIidsEntry, keys};
 use crate::store::{
@@ -145,7 +146,11 @@ impl<'conf, 'db> SstWriter<'conf, 'db> {
             } else {
                 // TODO: Refactor SST writers and paths into a struct that also holds the
                 //   last uncommitted path so we don’t have to do this error-prone pop.
-                paths.pop();
+                if let Some(path) = paths.pop() {
+                    std::fs::remove_file(path).unwrap_or_else(|error| {
+                        crate::log!(crate::Error::from(error).context("Failed deleting empty SST."))
+                    });
+                };
             }
         }
 
