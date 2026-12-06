@@ -22,6 +22,8 @@ static NSHARDS: LazyLock<usize> = LazyLock::new(|| {
     constant!(NSHARDS, default: 4)
 });
 
+crate::env_usize!(FRAGMENT_LEN);
+
 env_usize!(PIPELINING_LIMIT, default: 100);
 
 static SHARD_PATHS: LazyLock<Vec<PathBuf>> =
@@ -38,11 +40,16 @@ static SHARD_PATHS: LazyLock<Vec<PathBuf>> =
 /// chose to keep this benchmark as close to real-world production scenarios.
 const AVG_SHARD_SIZE: usize = 400 * 1024 * 1024; // 400MiB. Empirical value (first 16 shards average 375MiB).
 
-fn items_iter() -> impl Iterator<Item = (usize, WikipediaArticle)> {
+fn items_iter(
+    fragment_len: Option<usize>,
+) -> impl Iterator<Item = (usize, WikipediaArticleFragment)> {
     let limit = if *TELEMETRY_ENABLED { Some(20) } else { None };
 
     (SHARD_PATHS.iter())
         .flat_map(iter_shard::<WikipediaArticle>)
+        // This is just to explore performance in different contexts,
+        // you don’t need to do that in production.
+        .flat_map(split_article_in_chunks(fragment_len))
         .take(limit.unwrap_or(usize::MAX))
         .enumerate()
 }
@@ -134,7 +141,7 @@ fn main() {
 
         ingest
             .pipeline(
-                items_iter(),
+                items_iter(*FRAGMENT_LEN),
                 sonic_client::ingest::PipeliningOptions {
                     pipelining_limit: *PIPELINING_LIMIT,
                     ..Default::default()
@@ -143,18 +150,19 @@ fn main() {
                     let (idx, item) = item;
 
                     // if item.id() == "5940150" {
-                    //     dbg!(item.data());
+                    //     dbg!(item.text);
                     // }
 
-                    total_bytes.fetch_add(u64::try_from(item.data().len()).unwrap(), atomic::Ordering::Relaxed);
+                    total_bytes.fetch_add(u64::try_from(item.text.len()).unwrap(), atomic::Ordering::Relaxed);
 
                     let bucket = bucket(idx, nbuckets);
 
-                    (sonic.push_with_options(
+                    (sonic.pushf_with_options(
                         COLLECTION,
                         bucket,
-                        item.id(),
-                        item.data(),
+                        item.id.as_str(),
+                        item.fragment_id.to_string(),
+                        item.text,
                         &[&Lang("eng"), &NoIndex],
                     ), item.id)
                 },
@@ -262,5 +270,57 @@ pub fn bucket(index: usize, bucket_count: usize) -> Cow<'static, str> {
     } else {
         let bucket_id = index % bucket_count;
         Cow::Owned(format!("bucket:{bucket_id}"))
+    }
+}
+
+struct WikipediaArticleFragment {
+    id: String,
+    fragment_id: usize,
+    text: String,
+}
+
+fn split_article_in_chunks(
+    fragment_len: Option<usize>,
+) -> Box<dyn Fn(WikipediaArticle) -> Vec<WikipediaArticleFragment>> {
+    if let Some(fragment_len) = fragment_len {
+        Box::new(move |mut article: WikipediaArticle| {
+            let mut res: Vec<WikipediaArticleFragment> =
+                Vec::with_capacity(article.text.len().div_ceil(fragment_len));
+
+            let mut fragment_id = 0;
+
+            while article.text.len() > fragment_len {
+                let split_idx = article.text.floor_char_boundary(fragment_len);
+                let mut rest = article.text.split_off(split_idx);
+
+                // Keep rest in the allocated article.
+                std::mem::swap(&mut article.text, &mut rest);
+                let chunk = rest;
+
+                res.push(WikipediaArticleFragment {
+                    id: String::clone(&article.id),
+                    fragment_id,
+                    text: chunk,
+                });
+
+                fragment_id += 1;
+            }
+
+            res.push(WikipediaArticleFragment {
+                id: article.id,
+                fragment_id,
+                text: article.text,
+            });
+
+            res
+        })
+    } else {
+        Box::from(|article: WikipediaArticle| {
+            vec![WikipediaArticleFragment {
+                id: article.id,
+                fragment_id: 0,
+                text: article.text,
+            }]
+        })
     }
 }
