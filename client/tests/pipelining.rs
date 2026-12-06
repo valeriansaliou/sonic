@@ -55,8 +55,8 @@ fn test_pipelining_works() {
                 pipelining_limit: 4,
                 ..Default::default()
             },
-            |sonic, (i, doc)| (sonic.push(COLLECTION, BUCKET, "object", doc), i),
-            |id, res| {
+            |sonic, (i, doc)| (sonic.push(COLLECTION, BUCKET, "object", doc), i, ()),
+            |id, res, ()| {
                 match res {
                     Ok(()) => {
                         eprintln!("Success: {id}");

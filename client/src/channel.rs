@@ -18,6 +18,8 @@ use crate::events::{self, ChannelInfo, ServerInfo};
 use crate::transport::Transport;
 use crate::util::errors::io_error_invalid_data;
 
+pub type ChannelResult<T> = std::io::Result<oneshot::Receiver<T>>;
+
 pub trait Discriminant: std::fmt::Debug + Clone + Eq + std::hash::Hash + Send + 'static {}
 
 pub trait ChannelMode {
@@ -120,7 +122,7 @@ impl<Mode: ChannelMode + 'static> SonicChannel<Mode> {
         command: Command,
         discriminant: Mode::Discriminant,
         parse: impl Fn(&str) -> std::io::Result<T> + Send + 'static,
-    ) -> std::io::Result<oneshot::Receiver<std::io::Result<T>>> {
+    ) -> ChannelResult<std::io::Result<T>> {
         if command.len() > self.channel_info.max_line_size() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -178,7 +180,7 @@ impl<Mode: ChannelMode + 'static> SonicChannel<Mode> {
         discriminant1: impl Into<Mode::Discriminant>,
         make_discriminant2: impl FnOnce(&str) -> Mode::Discriminant + Send + Sync + 'static,
         parse: impl Fn(&str) -> std::io::Result<T> + Send + 'static,
-    ) -> std::io::Result<oneshot::Receiver<std::io::Result<T>>> {
+    ) -> ChannelResult<std::io::Result<T>> {
         if command.len() > self.channel_info.max_line_size() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -249,7 +251,7 @@ impl<Mode: ChannelMode + 'static> SonicChannel<Mode> {
         command: Command,
         discriminant: Mode::Discriminant,
         reduce: impl Fn(T, &str) -> std::io::Result<T> + Clone + Send + Sync + 'static,
-    ) -> std::io::Result<oneshot::Receiver<std::io::Result<T>>> {
+    ) -> ChannelResult<std::io::Result<T>> {
         let buffer_size = self.channel_info.max_line_size();
 
         if command.len() <= buffer_size {
@@ -272,7 +274,7 @@ impl<Mode: ChannelMode + 'static> SonicChannel<Mode> {
         intermediate_command: Command,
         discriminant: Mode::Discriminant,
         reduce: impl Fn(T, &str) -> std::io::Result<T> + Clone + Send + Sync + 'static,
-    ) -> std::io::Result<oneshot::Receiver<std::io::Result<T>>> {
+    ) -> ChannelResult<std::io::Result<T>> {
         let buffer_size = self.channel_info.max_line_size();
 
         // PERF: Short-circuit if the whole fits on one line.
@@ -323,7 +325,7 @@ impl<Mode: ChannelMode + 'static> SonicChannel<Mode> {
         splits: Vec<Command>,
         discriminant: Mode::Discriminant,
         reduce: impl Fn(T, &str) -> std::io::Result<T> + Clone + Send + Sync + 'static,
-    ) -> std::io::Result<oneshot::Receiver<std::io::Result<T>>> {
+    ) -> ChannelResult<std::io::Result<T>> {
         let mut final_rx: Option<oneshot::Receiver<std::io::Result<T>>> = None;
 
         for command in splits {

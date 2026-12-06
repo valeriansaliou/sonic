@@ -4,6 +4,8 @@
 // Copyright: 2026, Rémi Bardon <remi@remibardon.name>
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
+#[cfg(feature = "sync")]
+use crate::channel::ChannelResult;
 use crate::channel::{ChannelMode, SonicChannel};
 use crate::logging::*;
 use crate::util::errors::io_error_invalid_data;
@@ -101,12 +103,12 @@ impl Default for PipeliningOptions {
 }
 
 impl self::LowLevelChannel {
-    fn pipeline<'this, Item, ItemId: std::fmt::Debug, T>(
+    fn pipeline<'this, Item, ItemId: std::fmt::Debug, CallbackPayload, T>(
         &'this self,
         mut items: impl Iterator<Item = Item>,
         pipelining_options: PipeliningOptions,
-        action: impl Fn(&'this Self, Item) -> (Result<oneshot::Receiver<T>, std::io::Error>, ItemId),
-        mut callback: impl FnMut(ItemId, T) -> Result<(), Box<dyn std::error::Error>>,
+        action: impl Fn(&'this Self, Item) -> (ChannelResult<T>, ItemId, CallbackPayload),
+        mut callback: impl FnMut(ItemId, T, CallbackPayload) -> Result<(), Box<dyn std::error::Error>>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         use std::collections::VecDeque;
 
@@ -114,7 +116,7 @@ impl self::LowLevelChannel {
         let mut cmd_buffer = VecDeque::with_capacity(pipelining_options.pipelining_limit);
 
         for item in items.by_ref().take(cmd_buffer.capacity()) {
-            let (send_res, item_id) = action(self, item);
+            let (send_res, item_id, callback_payload) = action(self, item);
 
             let receiver = match send_res {
                 Ok(receiver) => receiver,
@@ -125,13 +127,13 @@ impl self::LowLevelChannel {
                 Err(error) => return Err(Box::new(error)),
             };
 
-            cmd_buffer.push_back((item_id, receiver));
+            cmd_buffer.push_back((item_id, receiver, callback_payload));
         }
 
         // PERF: Read value once as it’s behind a lock.
         let recv_timeout = self.recv_timeout();
 
-        while let Some((recv_item_id, receiver)) = cmd_buffer.pop_front() {
+        while let Some((recv_item_id, receiver, callback_payload)) = cmd_buffer.pop_front() {
             // NOTE: This works for non-identified operations (e.g. `PUSH`) as
             //   Sonic guarantees that responses will come in the same order as
             //   requests were received.
@@ -148,7 +150,7 @@ impl self::LowLevelChannel {
 
             // Queue another command.
             if let Some(item) = items.next() {
-                let (send_res, item_id) = action(self, item);
+                let (send_res, item_id, callback_payload) = action(self, item);
 
                 let receiver = match send_res {
                     Ok(receiver) => receiver,
@@ -159,10 +161,10 @@ impl self::LowLevelChannel {
                     Err(error) => return Err(Box::new(error)),
                 };
 
-                cmd_buffer.push_back((item_id, receiver));
+                cmd_buffer.push_back((item_id, receiver, callback_payload));
             }
 
-            callback(recv_item_id, cmd_res)?;
+            callback(recv_item_id, cmd_res, callback_payload)?;
         }
 
         Ok(())
@@ -171,15 +173,15 @@ impl self::LowLevelChannel {
 
 #[cfg(feature = "sync")]
 impl self::BlockingChannel {
-    pub fn pipeline<'this, Item, ItemId: std::fmt::Debug, T>(
+    pub fn pipeline<'this, Item, ItemId: std::fmt::Debug, CallbackPayload, T>(
         &'this self,
         items: impl Iterator<Item = Item>,
         pipelining_options: PipeliningOptions,
         action: impl Fn(
             &'this self::LowLevelChannel,
             Item,
-        ) -> (Result<oneshot::Receiver<T>, std::io::Error>, ItemId),
-        callback: impl FnMut(ItemId, T) -> Result<(), Box<dyn std::error::Error>>,
+        ) -> (ChannelResult<T>, ItemId, CallbackPayload),
+        callback: impl FnMut(ItemId, T, CallbackPayload) -> Result<(), Box<dyn std::error::Error>>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         self.inner
             .pipeline(items, pipelining_options, action, callback)
@@ -194,7 +196,7 @@ impl self::LowLevelChannel {
         id3: impl AsRef<str>,
         text: impl AsRef<str>,
         options: &[&dyn PushOption],
-    ) -> std::io::Result<oneshot::Receiver<std::io::Result<()>>> {
+    ) -> ChannelResult<std::io::Result<()>> {
         #[cfg(feature = "experimental-api")]
         {
             if self.channel_info().caps.contains("push-multipart") {
