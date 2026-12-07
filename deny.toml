@@ -48,13 +48,15 @@ deny = [
 #   look at what has changed in the build script (to reduce the risk of
 #   supply-chain attack).
 allow-build-scripts = [
-    "ahash@0.8.12",
+    "ahash@0.8.16",
     "alloca@0.4.0",
     "anyhow@1.0.104",
     "bindgen@0.72.1",
     "bzip2-sys@0.1.13+1.0.8",
     "clang-sys@1.9.1",
-    "crc32fast@1.5.4",
+    "crc32fast@1.5.6",
+    "crossbeam-deque@0.8.8",
+    "crossbeam-epoch@0.9.21",
     "crossbeam-utils@0.8.23",
     "crunchy@0.2.4",
     "flatbuffers@25.12.19",
@@ -74,6 +76,7 @@ allow-build-scripts = [
     "portable-atomic@1.15.0",
     "proc-macro2@1.0.107",
     "quote@1.0.47",
+    "rayon-core@1.13.0",
     "ring@0.17.14",
     "rustls@0.23.46",
     "rustversion@1.0.23",
@@ -101,10 +104,11 @@ allow-build-scripts = [
     "wit-bindgen@0.57.1",
     "zerocopy@0.8.63",
     "zmij@1.0.23",
-    "zstd-safe@8.2.0",
+    "zstd-safe@8.4.0",
     "zstd-sys@2.0.16+zstd.1.5.7",
     "zstd-sys@2.1.0+zstd.1.5.7",
     "zstd-sys@2.1.2+zstd.1.5.7",
+    "zstd-sys@2.2.0+zstd.1.6.0",
 ]
 executables = "allow"
 interpreted = "allow"
