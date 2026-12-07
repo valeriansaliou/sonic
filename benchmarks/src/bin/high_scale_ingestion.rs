@@ -99,6 +99,7 @@ fn main() {
 
     let multiplexer = SonicMultiplexer::new().unwrap();
 
+    // Apply dynamic configuration.
     {
         let control =
             SonicChannelControlBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &multiplexer)
