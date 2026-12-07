@@ -223,8 +223,8 @@ impl<'a> ChannelHandle<'a> {
             *period_total += now.duration_since(period_start);
         }
 
-        tracing::warn!(
-            "waiting: {waiting_time_total:?}, working: {working_time_total:?}, working/waiting: {}",
+        tracing::info!(
+            "Channel closed ({mode}). waiting: {waiting_time_total:?}, working: {working_time_total:?}, working/waiting: {}",
             working_time_total.div_duration_f32(waiting_time_total)
         );
 
