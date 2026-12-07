@@ -163,19 +163,24 @@ fn main() {
                     let text_len = item.text.len();
                     let bucket = bucket(idx, nbuckets);
 
-                    (sonic.pushf_with_options(
-                        COLLECTION,
-                        bucket,
-                        item.id.as_str(),
-                        item.fragment_id.to_string(),
-                        item.text,
-                        &[&Lang("eng"), &NoIndex],
-                    ), item.id, text_len)
+                    (
+                        sonic.pushf_with_options(
+                            COLLECTION,
+                            bucket,
+                            item.id.as_str(),
+                            item.fragment_id.to_string(),
+                            item.text,
+                            &[&Lang("eng"), &NoIndex],
+                        ),
+                        item.id,
+                        text_len,
+                    )
                 },
                 |_id, res, text_len| {
                     object_counter += 1;
 
-                    total_bytes.fetch_add(u64::try_from(text_len).unwrap(), atomic::Ordering::Relaxed);
+                    total_bytes
+                        .fetch_add(u64::try_from(text_len).unwrap(), atomic::Ordering::Relaxed);
 
                     res.map_err(Box::from)
                 },
