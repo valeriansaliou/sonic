@@ -114,7 +114,7 @@ tasks:
       - sh: '! lsof -iTCP:1491 -sTCP:LISTEN'
         msg: >-
           Address '[::1]:1491' already in use.
-          Check `lsof -iTCP:1491 -sTCP:LISTEN` anc kill the process.
+          Check `lsof -iTCP:1491 -sTCP:LISTEN` and kill the process.
     vars:
       BENCH_IS_BIN: { ref: has "--bin" .CLI_ARGS_LIST }
     env:
