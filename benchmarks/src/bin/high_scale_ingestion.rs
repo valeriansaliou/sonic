@@ -141,7 +141,7 @@ fn main() {
         .unwrap_or_else(|| PipelineSize::Commands(*PIPELINE_SIZE_CMDS));
 
     // Ingest corpus.
-    let ((), ingest_duration) = timed!("ingest" {
+    let ((), ingest_duration) = timed!({
         let mut ingest =
             SonicChannelIngestBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &multiplexer)
                 .unwrap();
@@ -200,7 +200,7 @@ fn main() {
     );
 
     // Build index.
-    let (bucket_count, index_duration) = timed!("index" {
+    let (bucket_count, index_duration) = timed!({
         let control =
             SonicChannelControlBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &multiplexer)
                 .unwrap();
@@ -222,7 +222,7 @@ fn main() {
     ctx.print_index_size_if_enabled(Some("kv"));
 
     // Compact index.
-    let ((), compact_duration) = timed!("compact" {
+    let ((), compact_duration) = timed!({
         let control =
             SonicChannelControlBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &multiplexer)
                 .unwrap();
