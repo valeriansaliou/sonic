@@ -137,10 +137,16 @@ impl self::LowLevelChannel {
             // not pipelining at all…
             let mut ran_once = false;
 
-            while match pipelining_options.pipeline_size {
-                PipelineSize::Commands(target) => cmd_buffer.len() < target,
-                PipelineSize::Bytes(target) => *in_flight_bytes < target,
-            } {
+            // FIX: Don’t exit if the command buffer is empty, as otherwise the
+            //   loop that calls `fill_pipeline` might never get ran again,
+            //   resulting in some commands never getting executed. Such
+            //   scenario could happen when pipeline size is specified in bytes.
+            while cmd_buffer.is_empty()
+                || match pipelining_options.pipeline_size {
+                    PipelineSize::Commands(target) => cmd_buffer.len() < target,
+                    PipelineSize::Bytes(target) => *in_flight_bytes < target,
+                }
+            {
                 // Stop if we’ve already started receiving answers
                 // (we’ll continue filling after processing the response).
                 if ran_once && cmd_buffer.front().is_some_and(|val| val.2.has_message()) {
