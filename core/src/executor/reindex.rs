@@ -33,9 +33,8 @@ use crate::store::object::keys::{extract_bucket, extract_fragment_oid, extract_o
 use crate::store::object::{FragmentMetadata, ObjectStore};
 use crate::store::{
     Bucket, BucketOwned, CollectionHash, FragmentCount, GenericIid, GenericOid, GenericOidOwned,
-    GenericRocksDbStoreExt as _, IidIncr, ObjectCount, StoreItemPart, StoreTermHash,
+    GenericRocksDbStoreExt as _, IidIncr, ObjectCount, RawIidNative, StoreItemPart, StoreTermHash,
 };
-use crate::util::u64_to_i64_lossy;
 
 const NO_POISONING: &str = "Locks should never get poisoned. If they do, we should abort anyway.";
 const STORE_CREATED: &str = "Store should have been created.";
@@ -233,7 +232,7 @@ fn index_bucket(
         }
     };
 
-    let mut object_count: u64 = 0;
+    let mut object_count: RawIidNative = 0;
     // let mut start = std::time::Instant::now();
 
     for object_prefix in object_store.object_prefixes(bucket_prefix) {
@@ -287,7 +286,7 @@ fn index_bucket(
 
     ctx.sst_writer.set_bucket_metas(
         bucket,
-        ObjectCount::new(u64_to_i64_lossy(object_count)),
+        ObjectCount::from_lossy(object_count),
         IidIncr::from(object_count),
     );
 
@@ -407,7 +406,7 @@ fn index_object(
     let object_prefix_len = object_prefix.len();
 
     // Index fragments.
-    let fragment_count: u64 = {
+    let fragment_count: RawIidNative = {
         let mut term_to_fragment_iids: IndexMap<StoreTermHash, Vec<TermToIidsEntry>> =
             IndexMap::new();
 
@@ -417,7 +416,7 @@ fn index_object(
         //   cloning `object_prefix`.
         let object_oid = GenericOidOwned::from(object_oid.as_str());
 
-        let mut fragment_count = 0u64;
+        let mut fragment_count = 0;
 
         'fragments: for fragment_prefix in object_store.fragment_prefixes(object_prefix) {
             // If value is an error, it means the database is corrupted. Bail out.
@@ -498,7 +497,7 @@ fn index_object(
         sst_writer.set_object_metas(
             bucket,
             object_iid,
-            FragmentCount::new(u64_to_i64_lossy(fragment_count)),
+            FragmentCount::from_lossy(fragment_count),
             IidIncr::from(fragment_count),
         );
     }

@@ -123,6 +123,12 @@ pub(crate) fn u32_to_usize(value: u32) -> usize {
     value as usize
 }
 
+#[cfg(feature = "short-iids")]
+pub(crate) fn u32_to_i32_lossy(value: u32) -> i32 {
+    value.min(i32::MAX as u32) as i32
+}
+
+#[cfg(not(feature = "short-iids"))]
 pub(crate) fn u64_to_i64_lossy(value: u64) -> i64 {
     value.min(i64::MAX as u64) as i64
 }

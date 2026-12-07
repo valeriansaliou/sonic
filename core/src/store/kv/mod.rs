@@ -643,7 +643,7 @@ impl<'a> KvRepositoryReadWrite<'a> {
 
 impl<'db> KvRepositoryReadWrite<'db> {
     #[inline]
-    fn update_object_count(&self, batch: &mut WriteBatch, diff: i64) {
+    fn update_object_count(&self, batch: &mut WriteBatch, diff: RawObjectCountNative) {
         let store_key = keys::ObjectCount {
             bucket: self.bucket,
         };
@@ -870,7 +870,12 @@ impl<'db> KvRepositoryReadWrite<'db> {
     }
 
     #[inline]
-    fn update_fragment_count(&self, batch: &mut WriteBatch, object_iid: GenericIid, diff: i64) {
+    fn update_fragment_count(
+        &self,
+        batch: &mut WriteBatch,
+        object_iid: GenericIid,
+        diff: RawObjectCountNative,
+    ) {
         let store_key = keys::ObjectFragmentCount {
             bucket: self.bucket,
             object_iid,

@@ -19,6 +19,9 @@ mod iid_defs {
     pub(crate) type RawIidNative = u64;
     pub(crate) type RawIidKey = zerocopy::big_endian::U64;
     pub(crate) const RAW_IID_SIZE: usize = 8;
+
+    pub(crate) type RawObjectCount = zerocopy::little_endian::I64;
+    pub(crate) type RawObjectCountNative = i64;
 }
 
 #[cfg(feature = "short-iids")]
@@ -27,6 +30,9 @@ mod iid_defs {
     pub(crate) type RawIidNative = u32;
     pub(crate) type RawIidKey = zerocopy::big_endian::U32;
     pub(crate) const RAW_IID_SIZE: usize = 4;
+
+    pub(crate) type RawObjectCount = zerocopy::little_endian::I32;
+    pub(crate) type RawObjectCountNative = i32;
 }
 
 pub(crate) use iid_defs::*;
@@ -434,23 +440,36 @@ crate::util::impl_transparent_wrapper_utils!(From for IidIncr(GenericIid));
 #[derive(zerocopy::IntoBytes)]
 #[derive(Default)]
 #[repr(transparent)]
-pub struct ObjectCount(pub(super) little_endian::I64);
+pub struct ObjectCount(pub(super) RawObjectCount);
 
 impl ObjectCount {
     #[inline]
     pub(super) const fn saturating_add(self, rhs: &Self) -> Self {
-        Self(little_endian::I64::new(
+        Self(RawObjectCount::new(
             self.0.get().saturating_add(rhs.0.get()),
         ))
     }
 }
 
-crate::util::impl_transparent_wrapper_utils!(Debug for ObjectCount(i64));
+crate::util::impl_transparent_wrapper_utils!(Debug for ObjectCount(RawObjectCountNative));
 
 impl ObjectCount {
+    #[allow(dead_code)]
     #[inline]
-    pub(crate) const fn new(value: i64) -> Self {
-        Self(little_endian::I64::new(value))
+    pub(crate) const fn new(value: RawObjectCountNative) -> Self {
+        Self(RawObjectCount::new(value))
+    }
+
+    #[cfg(not(feature = "short-iids"))]
+    #[inline]
+    pub(crate) fn from_lossy(value: RawIidNative) -> Self {
+        Self(RawObjectCount::new(crate::util::u64_to_i64_lossy(value)))
+    }
+
+    #[cfg(feature = "short-iids")]
+    #[inline]
+    pub(crate) fn from_lossy(value: RawIidNative) -> Self {
+        Self(RawObjectCount::new(crate::util::u32_to_i32_lossy(value)))
     }
 }
 
@@ -460,23 +479,36 @@ impl ObjectCount {
 #[derive(zerocopy::IntoBytes)]
 #[derive(Default)]
 #[repr(transparent)]
-pub struct FragmentCount(pub(super) little_endian::I64);
+pub struct FragmentCount(pub(super) RawObjectCount);
 
 impl FragmentCount {
     #[inline]
     pub(super) const fn saturating_add(self, rhs: &Self) -> Self {
-        Self(little_endian::I64::new(
+        Self(RawObjectCount::new(
             self.0.get().saturating_add(rhs.0.get()),
         ))
     }
 }
 
-crate::util::impl_transparent_wrapper_utils!(Debug for FragmentCount(i64));
+crate::util::impl_transparent_wrapper_utils!(Debug for FragmentCount(RawObjectCountNative));
 
 impl FragmentCount {
+    #[allow(dead_code)]
     #[inline]
-    pub(crate) const fn new(value: i64) -> Self {
-        Self(little_endian::I64::new(value))
+    pub(crate) const fn new(value: RawObjectCountNative) -> Self {
+        Self(RawObjectCount::new(value))
+    }
+
+    #[cfg(not(feature = "short-iids"))]
+    #[inline]
+    pub(crate) fn from_lossy(value: RawIidNative) -> Self {
+        Self(RawObjectCount::new(crate::util::u64_to_i64_lossy(value)))
+    }
+
+    #[cfg(feature = "short-iids")]
+    #[inline]
+    pub(crate) fn from_lossy(value: RawIidNative) -> Self {
+        Self(RawObjectCount::new(crate::util::u32_to_i32_lossy(value)))
     }
 }
 
