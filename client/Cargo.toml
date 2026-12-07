@@ -30,6 +30,7 @@ slab = { version = "0.4", default-features = false }
 log = { optional = true, version = "0.4", default-features = false }
 serde = { optional = true, version = "1", default-features = false, features = ["derive", "std"] }
 serde_json = { optional = true, version = "1", default-features = false, features = ["std"] }
+time = { optional = true, version = "0.3", default-features = false, features = ["std", "formatting"] }
 tracing = { optional = true, version = "0.1", default-features = false }
 
 [dev-dependencies]
@@ -48,7 +49,7 @@ v1 = []
 logging-std = []
 log = ["dep:log"]
 tracing = ["dep:tracing"]
-experimental-api = []
+experimental-api = ["dep:time"]
 auto-newline = []
 
 [[example]]

@@ -36,6 +36,8 @@ mod multiplexer;
 // Re-export some dependencies which are part of the public API.
 pub use bytes;
 pub use mio;
+#[cfg(feature = "experimental-api")]
+pub use time;
 
 #[cfg(feature = "raw-api")]
 pub use crate::channel::Command;
