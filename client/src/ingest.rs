@@ -133,10 +133,21 @@ impl self::LowLevelChannel {
             channel: &self::LowLevelChannel,
             action: impl Fn(&self::LowLevelChannel, It::Item) -> (ChannelResult<T>, ItemId, P),
         ) -> Result<(), Box<dyn std::error::Error>> {
+            // Make sure we queue at least one command, otherwise we end up
+            // not pipelining at all…
+            let mut ran_once = false;
+
             while match pipelining_options.pipeline_size {
                 PipelineSize::Commands(target) => cmd_buffer.len() < target,
                 PipelineSize::Bytes(target) => *in_flight_bytes < target,
             } {
+                // Stop if we’ve already started receiving answers
+                // (we’ll continue filling after processing the response).
+                if ran_once && cmd_buffer.front().is_some_and(|val| val.2.has_message()) {
+                    // log_warn!("Received an answer at {in_flight_bytes}B");
+                    break;
+                };
+
                 let Some(item) = items.next() else {
                     break;
                 };
@@ -157,6 +168,8 @@ impl self::LowLevelChannel {
                 };
 
                 cmd_buffer.push_back((item_id, cmd_len, receiver, callback_payload));
+
+                ran_once = true;
             }
 
             Ok(())
