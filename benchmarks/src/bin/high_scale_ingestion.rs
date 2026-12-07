@@ -14,6 +14,7 @@ use sonic_benchmarks::huggingface::wikipedia::WikipediaArticle;
 use sonic_benchmarks::util::client_helpers::trigger_compact;
 use sonic_benchmarks::util::logging::HumanBytes;
 use sonic_benchmarks::{prelude::*, timed};
+use sonic_client::ingest::PipelineSize;
 
 const COLLECTION: &str = "bench";
 
@@ -24,7 +25,8 @@ static NSHARDS: LazyLock<usize> = LazyLock::new(|| {
 
 crate::env_usize!(FRAGMENT_LEN);
 
-env_usize!(PIPELINING_LIMIT, default: 100);
+env_usize!(PIPELINE_SIZE_CMDS, default: 100);
+env_usize!(PIPELINE_SIZE_BYTES);
 
 static SHARD_PATHS: LazyLock<Vec<PathBuf>> =
     LazyLock::new(|| download_shards("wikimedia/wikipedia", "20231101.en", Some(*NSHARDS)));
@@ -133,9 +135,14 @@ fn main() {
 
     let nbuckets = constant!(NBUCKETS, default: 128);
 
+    let pipeline_size = PIPELINE_SIZE_BYTES
+        .map(|usize| usize as u64)
+        .map(PipelineSize::Bytes)
+        .unwrap_or_else(|| PipelineSize::Commands(*PIPELINE_SIZE_CMDS));
+
     // Ingest corpus.
     let ((), ingest_duration) = timed!("ingest" {
-        let ingest =
+        let mut ingest =
             SonicChannelIngestBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &multiplexer)
                 .unwrap();
 
@@ -143,7 +150,7 @@ fn main() {
             .pipeline(
                 items_iter(*FRAGMENT_LEN),
                 sonic_client::ingest::PipeliningOptions {
-                    pipelining_limit: *PIPELINING_LIMIT,
+                    pipeline_size,
                     ..Default::default()
                 },
                 |sonic, item| {

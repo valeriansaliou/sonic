@@ -7,6 +7,7 @@
 use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::RwLock;
+use std::sync::atomic;
 use std::time::Duration;
 
 use crate::SEND_TIMEOUT;
@@ -60,6 +61,7 @@ pub struct SonicChannel<Mode: ChannelMode> {
     dispatcher_tx: crossbeam_channel::Sender<connection::Task<Mode::Discriminant>>,
     poll_waker: Arc<mio::Waker>,
     is_closed: bool,
+    pub(crate) last_command_len: LastCommandLenRegister,
 
     /// Safety timeout when reading events from channels.
     pub(crate) recv_timeout: RwLock<Duration>,
@@ -109,12 +111,24 @@ impl<Mode: ChannelMode + 'static> SonicChannel<Mode> {
             dispatcher_tx: tx,
             poll_waker: Arc::clone(&multiplexer.poll_waker),
             is_closed: false,
+            last_command_len: LastCommandLenRegister::Disabled,
             // This timeout has to take into account TCP packets travel time,
             // parsing and processing, hence why it’s so high. It should not
             // be reached (except on edge cases like bulk ingest compactions),
             // but it’s there as a safety precaution.
             recv_timeout: RwLock::new(Duration::from_secs(30)),
         })
+    }
+
+    /// Centralized call to `dispatcher_tx.send_timeout` so we don’t forget to
+    /// udpate `last_command_len`.
+    fn dispatch(
+        &self,
+        task: connection::Task<Mode::Discriminant>,
+    ) -> Result<(), crossbeam_channel::SendTimeoutError<connection::Task<Mode::Discriminant>>> {
+        self.last_command_len.register(&task.command);
+
+        self.dispatcher_tx.send_timeout(task, SEND_TIMEOUT)
     }
 
     pub(crate) fn send<T: Send + 'static>(
@@ -135,38 +149,32 @@ impl<Mode: ChannelMode + 'static> SonicChannel<Mode> {
 
         let (tx, rx) = oneshot::channel();
 
-        self.dispatcher_tx
-            .send_timeout(
-                Task {
-                    command,
-                    discriminant,
-                    callback: Box::new(move |result| {
-                        // log_debug!("Callback");
+        self.dispatch(Task {
+            command,
+            discriminant,
+            callback: Box::new(move |result| {
+                // log_debug!("Callback");
 
-                        match result {
-                            Ok((data, _)) => {
-                                let send_res = tx.send(parse(data));
+                match result {
+                    Ok((data, _)) => {
+                        let send_res = tx.send(parse(data));
 
-                                if let Err(error) = send_res {
-                                    // Only log an error, as this would happen if the receiver is dropped.
-                                    log_error!("Could not send response: {error}");
-                                }
-                            }
-
-                            Err(error) => {
-                                if let Err(send_error) = tx.send(Err(error)) {
-                                    // Only log an error, as this would happen if the receiver is dropped.
-                                    log_error!("Could not send response: {send_error}");
-                                }
-                            }
+                        if let Err(error) = send_res {
+                            // Only log an error, as this would happen if the receiver is dropped.
+                            log_error!("Could not send response: {error}");
                         }
-                    }),
-                },
-                SEND_TIMEOUT,
-            )
-            .map_err(|error| {
-                std::io::Error::new(std::io::ErrorKind::BrokenPipe, error.to_string())
-            })?;
+                    }
+
+                    Err(error) => {
+                        if let Err(send_error) = tx.send(Err(error)) {
+                            // Only log an error, as this would happen if the receiver is dropped.
+                            log_error!("Could not send response: {send_error}");
+                        }
+                    }
+                }
+            }),
+        })
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::BrokenPipe, error.to_string()))?;
         self.poll_waker.wake()?;
 
         Ok(rx)
@@ -193,53 +201,47 @@ impl<Mode: ChannelMode + 'static> SonicChannel<Mode> {
 
         let (tx, rx) = oneshot::channel();
 
-        self.dispatcher_tx
-            .send_timeout(
-                Task {
-                    command,
-                    discriminant: discriminant1.into(),
-                    callback: Box::new(move |result| {
-                        match result {
-                            Ok((data, dispatcher)) => {
-                                // NOTE: This will create for example `EventQuery("Bt2m2gYa")`.
-                                let discriminant2 = make_discriminant2(data);
+        self.dispatch(Task {
+            command,
+            discriminant: discriminant1.into(),
+            callback: Box::new(move |result| {
+                match result {
+                    Ok((data, dispatcher)) => {
+                        // NOTE: This will create for example `EventQuery("Bt2m2gYa")`.
+                        let discriminant2 = make_discriminant2(data);
 
-                                debug_assert!(
-                                    !(dispatcher.pending.iter())
-                                        .any(|task| task.discriminant == discriminant2)
-                                );
+                        debug_assert!(
+                            !(dispatcher.pending.iter())
+                                .any(|task| task.discriminant == discriminant2)
+                        );
 
-                                // Register pending operation (receiving the final result).
-                                dispatcher.register_pending(PendingTask {
-                                    discriminant: discriminant2,
-                                    callback: Box::new(move |res| {
-                                        let query_res = res.and_then(|(data, _)| parse(data));
+                        // Register pending operation (receiving the final result).
+                        dispatcher.register_pending(PendingTask {
+                            discriminant: discriminant2,
+                            callback: Box::new(move |res| {
+                                let query_res = res.and_then(|(data, _)| parse(data));
 
-                                        let send_res = tx.send(query_res);
+                                let send_res = tx.send(query_res);
 
-                                        if let Err(error) = send_res {
-                                            // Only log an error, as this would happen if the receiver is dropped.
-                                            log_error!("Could not send response: {error}");
-                                        }
-                                    }),
-                                    is_user_initiated: false,
-                                });
-                            }
-
-                            Err(error) => {
-                                if let Err(send_error) = tx.send(Err(error)) {
+                                if let Err(error) = send_res {
                                     // Only log an error, as this would happen if the receiver is dropped.
-                                    log_error!("Could not send response: {send_error}");
+                                    log_error!("Could not send response: {error}");
                                 }
-                            }
+                            }),
+                            is_user_initiated: false,
+                        });
+                    }
+
+                    Err(error) => {
+                        if let Err(send_error) = tx.send(Err(error)) {
+                            // Only log an error, as this would happen if the receiver is dropped.
+                            log_error!("Could not send response: {send_error}");
                         }
-                    }),
-                },
-                SEND_TIMEOUT,
-            )
-            .map_err(|error| {
-                std::io::Error::new(std::io::ErrorKind::BrokenPipe, error.to_string())
-            })?;
+                    }
+                }
+            }),
+        })
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::BrokenPipe, error.to_string()))?;
         self.poll_waker.wake()?;
 
         Ok(rx)
@@ -387,11 +389,9 @@ impl<Mode: ChannelMode + 'static> SonicChannel<Mode> {
                 }),
             };
 
-            self.dispatcher_tx
-                .send_timeout(task, SEND_TIMEOUT)
-                .map_err(|error| {
-                    std::io::Error::new(std::io::ErrorKind::BrokenPipe, error.to_string())
-                })?;
+            self.dispatch(task).map_err(|error| {
+                std::io::Error::new(std::io::ErrorKind::BrokenPipe, error.to_string())
+            })?;
         }
 
         self.poll_waker.wake()?;
@@ -414,6 +414,35 @@ impl<Mode: ChannelMode + 'static> SonicChannel<Mode> {
 
     pub(crate) fn is_closed(&self) -> bool {
         self.is_closed
+    }
+}
+
+pub(crate) enum LastCommandLenRegister {
+    Disabled,
+    // TODO(perf): Make all channel commands take `&mut` and make this `usize`.
+    //   It’s quite an impactful change so we’ll just use a `Disabled` option
+    //   for now to avoid the downsides of atomicity on most client calls.
+    Enabled(atomic::AtomicUsize),
+}
+
+impl LastCommandLenRegister {
+    pub(crate) fn enabled() -> Self {
+        Self::Enabled(atomic::AtomicUsize::new(0))
+    }
+
+    #[inline]
+    fn register(&self, command: &Command) {
+        match self {
+            Self::Disabled => {}
+            Self::Enabled(last_len) => last_len.store(command.len(), atomic::Ordering::Relaxed),
+        }
+    }
+
+    pub(crate) fn get(&self) -> usize {
+        match self {
+            Self::Disabled => 0,
+            Self::Enabled(last_len) => last_len.load(atomic::Ordering::Relaxed),
+        }
     }
 }
 

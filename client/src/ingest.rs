@@ -89,68 +89,63 @@ impl_fns!(
 
 #[derive(Debug)]
 pub struct PipeliningOptions {
-    pub pipelining_limit: usize,
+    pub pipeline_size: PipelineSize,
     pub no_fail_fast: bool,
+}
+
+#[derive(Debug)]
+pub enum PipelineSize {
+    /// Always keep a fixed number of in-flight commands.
+    Commands(usize),
+
+    /// Always keep at least the given byte quantity in-flight (will effectively
+    /// be a little above that value, up to the size of a command).
+    Bytes(u64),
+    // /// Calculates in-flight time with a ping, then computes a good byte
+    // /// capacity based on Sonic’s internal buffer size.
+    // Auto
 }
 
 impl Default for PipeliningOptions {
     fn default() -> Self {
         Self {
-            pipelining_limit: 10,
+            pipeline_size: PipelineSize::Commands(10),
             no_fail_fast: false,
         }
     }
 }
 
 impl self::LowLevelChannel {
-    fn pipeline<'this, Item, ItemId: std::fmt::Debug, CallbackPayload, T>(
-        &'this self,
+    fn pipeline<Item, ItemId: std::fmt::Debug, CallbackPayload, T>(
+        &mut self,
         mut items: impl Iterator<Item = Item>,
         pipelining_options: PipeliningOptions,
-        action: impl Fn(&'this Self, Item) -> (ChannelResult<T>, ItemId, CallbackPayload),
+        action: impl Fn(&Self, Item) -> (ChannelResult<T>, ItemId, CallbackPayload) + Copy,
         mut callback: impl FnMut(ItemId, T, CallbackPayload) -> Result<(), Box<dyn std::error::Error>>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         use std::collections::VecDeque;
 
-        let todo = "Make limit an enum that supports bytes limit and auto limit that calculates in-flight time with a ping";
-        let mut cmd_buffer = VecDeque::with_capacity(pipelining_options.pipelining_limit);
+        fn fill_pipeline<It: Iterator, ItemId: std::fmt::Debug, P, T>(
+            pipelining_options: &PipeliningOptions,
+            items: &mut It,
+            cmd_buffer: &mut VecDeque<(ItemId, u64, oneshot::Receiver<T>, P)>,
+            in_flight_bytes: &mut u64,
+            channel: &self::LowLevelChannel,
+            action: impl Fn(&self::LowLevelChannel, It::Item) -> (ChannelResult<T>, ItemId, P),
+        ) -> Result<(), Box<dyn std::error::Error>> {
+            while match pipelining_options.pipeline_size {
+                PipelineSize::Commands(target) => cmd_buffer.len() < target,
+                PipelineSize::Bytes(target) => *in_flight_bytes < target,
+            } {
+                let Some(item) = items.next() else {
+                    break;
+                };
 
-        for item in items.by_ref().take(cmd_buffer.capacity()) {
-            let (send_res, item_id, callback_payload) = action(self, item);
+                let (send_res, item_id, callback_payload) = action(channel, item);
 
-            let receiver = match send_res {
-                Ok(receiver) => receiver,
-                Err(error) if pipelining_options.no_fail_fast => {
-                    log_warn!("Error pipelining {item_id:?}: {error}");
-                    continue;
-                }
-                Err(error) => return Err(Box::new(error)),
-            };
+                let cmd_len = channel.inner.last_command_len.get() as u64;
 
-            cmd_buffer.push_back((item_id, receiver, callback_payload));
-        }
-
-        // PERF: Read value once as it’s behind a lock.
-        let recv_timeout = self.recv_timeout();
-
-        while let Some((recv_item_id, receiver, callback_payload)) = cmd_buffer.pop_front() {
-            // NOTE: This works for non-identified operations (e.g. `PUSH`) as
-            //   Sonic guarantees that responses will come in the same order as
-            //   requests were received.
-            let recv_res = receiver.recv_timeout(recv_timeout);
-
-            let cmd_res = match recv_res {
-                Ok(cmd_res) => cmd_res,
-                Err(error) if pipelining_options.no_fail_fast => {
-                    log_warn!("Recv timeout: {error}");
-                    continue;
-                }
-                Err(error) => return Err(Box::new(error)),
-            };
-
-            // Queue another command.
-            if let Some(item) = items.next() {
-                let (send_res, item_id, callback_payload) = action(self, item);
+                *in_flight_bytes = in_flight_bytes.saturating_add(cmd_len);
 
                 let receiver = match send_res {
                     Ok(receiver) => receiver,
@@ -161,11 +156,72 @@ impl self::LowLevelChannel {
                     Err(error) => return Err(Box::new(error)),
                 };
 
-                cmd_buffer.push_back((item_id, receiver, callback_payload));
+                cmd_buffer.push_back((item_id, cmd_len, receiver, callback_payload));
             }
+
+            Ok(())
+        }
+
+        // Enable command length register as we’ll need to read it.
+        let initial_register = std::mem::replace(
+            &mut self.inner.last_command_len,
+            crate::channel::LastCommandLenRegister::enabled(),
+        );
+
+        let mut cmd_buffer = match pipelining_options.pipeline_size {
+            PipelineSize::Commands(limit) => VecDeque::with_capacity(limit),
+            PipelineSize::Bytes(_) => VecDeque::with_capacity(1),
+        };
+
+        let mut in_flight_bytes: u64 = 0;
+
+        // Queue initial commands.
+        fill_pipeline(
+            &pipelining_options,
+            &mut items,
+            &mut cmd_buffer,
+            &mut in_flight_bytes,
+            self,
+            action,
+        )?;
+
+        // PERF: Read value once as it’s behind a lock.
+        let recv_timeout = self.recv_timeout();
+
+        while let Some((recv_item_id, recv_cmd_len, receiver, callback_payload)) =
+            cmd_buffer.pop_front()
+        {
+            // NOTE: This works for non-identified operations (e.g. `PUSH`) as
+            //   Sonic guarantees that responses will come in the same order as
+            //   requests were received.
+            let recv_res = receiver.recv_timeout(recv_timeout);
+
+            in_flight_bytes = in_flight_bytes.saturating_sub(recv_cmd_len);
+
+            let cmd_res = match recv_res {
+                Ok(cmd_res) => cmd_res,
+                Err(error) if pipelining_options.no_fail_fast => {
+                    log_warn!("Recv timeout: {error}");
+                    continue;
+                }
+                Err(error) => return Err(Box::new(error)),
+            };
+
+            // Queue more commands.
+            fill_pipeline(
+                &pipelining_options,
+                &mut items,
+                &mut cmd_buffer,
+                &mut in_flight_bytes,
+                self,
+                action,
+            )?;
 
             callback(recv_item_id, cmd_res, callback_payload)?;
         }
+
+        // Reset command length register.
+        self.inner.last_command_len = initial_register;
 
         Ok(())
     }
@@ -173,14 +229,12 @@ impl self::LowLevelChannel {
 
 #[cfg(feature = "sync")]
 impl self::BlockingChannel {
-    pub fn pipeline<'this, Item, ItemId: std::fmt::Debug, CallbackPayload, T>(
-        &'this self,
+    pub fn pipeline<Item, ItemId: std::fmt::Debug, CallbackPayload, T>(
+        &mut self,
         items: impl Iterator<Item = Item>,
         pipelining_options: PipeliningOptions,
-        action: impl Fn(
-            &'this self::LowLevelChannel,
-            Item,
-        ) -> (ChannelResult<T>, ItemId, CallbackPayload),
+        action: impl Fn(&self::LowLevelChannel, Item) -> (ChannelResult<T>, ItemId, CallbackPayload)
+        + Copy,
         callback: impl FnMut(ItemId, T, CallbackPayload) -> Result<(), Box<dyn std::error::Error>>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         self.inner
