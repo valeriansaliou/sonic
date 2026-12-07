@@ -11,7 +11,6 @@ use std::time::Instant;
 
 use crate::Leveled;
 use crate::store::generic::*;
-use crate::store::kv::Timestamp;
 pub use crate::store::rocksdb::pool::{GenericKvStorePool, KvStoreId};
 use crate::store::rocksdb::util::RocksDbKeyPrefixIter;
 use crate::store::rocksdb::{
@@ -351,6 +350,22 @@ impl Default for OptionalLangCode {
 #[repr(C, packed)]
 pub struct FragmentMetadata {
     lang: OptionalLangCode,
+
+    /// Timestamp associated to the object/fragment.
+    ///
+    /// While ingestion order used to be sufficient to keep data ordered, Sonic
+    /// v2 bulk ingestion and index migration paths make it impossible to keep
+    /// such information (and be correct). Because Sonic should still prioritize
+    /// recent entries over old ones in case of scoring ties, we must store a
+    /// timestamp.
+    ///
+    /// It’s unfortunate we have to use 8 whole bytes for this, but using 4
+    /// would limit timestamps to `2106-02-07` which isn’t acceptable. By
+    /// switching to 64-bit, we can support microsecond precision while still
+    /// supporting basically any timestamp. Because Sonic operations are in the
+    /// microsecond range, we can store a default timestamp of “now” to avoid
+    /// forcing Sonic users to provide one, without worrying about conflicts
+    /// (which would be numerous with second precision during a bulk ingestion).
     timestamp: Timestamp,
 }
 

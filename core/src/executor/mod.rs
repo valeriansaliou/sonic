@@ -8,8 +8,10 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock, RwLockReadGuard};
 
-use crate::store::kv::{KvStoreId, Timestamp};
-use crate::store::{AsCollectionHash, GenericIid, GenericOid, GenericOidOwned, StoreItemPart};
+use crate::store::kv::KvStoreId;
+use crate::store::{
+    AsCollectionHash, GenericIid, GenericOid, GenericOidOwned, StoreItemPart, Timestamp,
+};
 use crate::util::hash::NoopU32HasherBuilder;
 
 mod types;

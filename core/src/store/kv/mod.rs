@@ -29,7 +29,7 @@ use crate::Context as _;
 use crate::config::KvStoreConfig;
 use crate::store::generic::*;
 use crate::store::kv::keys::ToKvStoreKey as _;
-use crate::store::kv::merge::TS_TOMBSTONE;
+use crate::store::kv::merge::TF_TOMBSTONE;
 pub use crate::store::rocksdb::pool::{GenericKvStorePool, KvStoreId};
 use crate::store::rocksdb::{
     CF_CREATED_ON_OPEN, DEFAULT_CF_NAME, GenericRocksDbStore, GenericRocksDbStorePub,
@@ -40,7 +40,7 @@ use crate::util::{impl_transparent_wrapper_utils, usize_to_u64};
 
 use self::encoding::*;
 use self::keys::TypedKvStoreKey;
-pub use self::merge::{AVERAGE_MERGE_RATIO, IidToTermsEntry, TermToIidsEntry, Timestamp};
+pub use self::merge::{AVERAGE_MERGE_RATIO, IidToTermsEntry, TermToIidsEntry};
 
 /// A column family whose data is never compressed. It’s used to avoid wasting
 /// compute trying to compress IID-To-Terms for example, whose values consist
@@ -747,8 +747,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
         batch: &mut WriteBatch,
         term_hash: StoreTermHash,
         iid: GenericIid,
-        tf_delta: Option<u8>,
-        timestamp: Option<Timestamp>,
+        tf_delta: u8,
     ) {
         let store_key = keys::TermToObjects {
             bucket: self.bucket,
@@ -758,11 +757,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
         self.merge(
             None,
             &store_key,
-            &TermToIidsEntry::new(
-                iid,
-                tf_delta.unwrap_or_default(),
-                timestamp.unwrap_or_default(),
-            ),
+            &TermToIidsEntry::new(iid, tf_delta),
             batch,
         );
     }
@@ -987,8 +982,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
         object_iid: GenericIid,
         term_hash: StoreTermHash,
         iid: GenericIid,
-        tf_delta: Option<u8>,
-        timestamp: Option<Timestamp>,
+        tf_delta: u8,
     ) {
         let store_key = keys::TermToFragments {
             bucket: self.bucket,
@@ -999,11 +993,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
         self.merge(
             None,
             &store_key,
-            &TermToIidsEntry::new(
-                iid,
-                tf_delta.unwrap_or_default(),
-                timestamp.unwrap_or_default(),
-            ),
+            &TermToIidsEntry::new(iid, tf_delta),
             batch,
         );
     }
@@ -1092,7 +1082,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
 
         // Delete IID from each associated term
         for term_hash in object_terms {
-            self.update_term_to_iid(batch, term_hash, iid, None, Some(TS_TOMBSTONE));
+            self.update_term_to_iid(batch, term_hash, iid, TF_TOMBSTONE);
 
             count = count.checked_add(1).unwrap();
         }
@@ -1134,8 +1124,7 @@ impl<'db> KvRepositoryReadWrite<'db> {
                 object_iid,
                 term_hash,
                 fragment_iid,
-                None,
-                Some(TS_TOMBSTONE),
+                TF_TOMBSTONE,
             );
 
             deleted_terms_count = deleted_terms_count.checked_add(1).unwrap();
@@ -1223,7 +1212,7 @@ mod tests {
         );
         assert!({
             let mut batch = WriteBatch::default();
-            action.update_term_to_iid(&mut batch, 1.into(), 2.into(), Some(3), None);
+            action.update_term_to_iid(&mut batch, 1.into(), 2.into(), 3);
             action.write(batch).is_ok()
         });
 

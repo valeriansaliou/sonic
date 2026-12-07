@@ -12,11 +12,10 @@ use rocksdb::WriteBatch;
 use whatlang::Lang;
 
 use crate::lexer::preprocessor::Preprocessor;
-use crate::store::kv::Timestamp;
 use crate::store::kv::encoding::ToKvKeyPart;
 use crate::store::object::FragmentMetadata;
 use crate::store::rocksdb::WriteOptions;
-use crate::store::{Bucket, GenericOid, StoreItemPart, StoreTermHash};
+use crate::store::{Bucket, GenericOid, StoreItemPart, StoreTermHash, Timestamp};
 use crate::{Attachable as _, Context as _, fields};
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -240,13 +239,7 @@ impl<'a> super::Executor<'a> {
 
             // Link object to term
             for (term_hash, &tf) in terms_sorted.iter() {
-                kv_repo.update_term_to_iid(
-                    &mut batch,
-                    *term_hash,
-                    object_iid,
-                    Some(tf),
-                    Some(timestamp),
-                );
+                kv_repo.update_term_to_iid(&mut batch, *term_hash, object_iid, tf);
             }
 
             // Link fragment to term
@@ -257,8 +250,7 @@ impl<'a> super::Executor<'a> {
                         object_iid,
                         *term_hash,
                         fragment_iid,
-                        Some(tf),
-                        Some(timestamp),
+                        tf,
                     );
                 }
             }

@@ -6,8 +6,6 @@
 
 use std::path::{Path, PathBuf};
 
-use indexmap::IndexMap;
-
 use crate::Context as _;
 use crate::config::KvStoreConfig;
 use crate::store::kv::{INCOMPRESSIBLE_CF_NAME, IidToTermsEntry, KvStore, TermToIidsEntry, keys};
@@ -243,11 +241,11 @@ impl<'conf, 'db> SstWriter<'conf, 'db> {
     pub(crate) fn set_bucket_term_to_objects(
         &mut self,
         bucket: Bucket<'_>,
-        term_to_iids: &mut IndexMap<StoreTermHash, Vec<TermToIidsEntry>>,
+        term_to_iids: impl Iterator<Item = (StoreTermHash, Vec<TermToIidsEntry>)>,
     ) {
         use zerocopy::IntoBytes as _;
 
-        for (term_hash, entries) in term_to_iids.drain(..) {
+        for (term_hash, entries) in term_to_iids {
             sst_put(
                 &mut self.sst_per_oid,
                 keys::TermToObjects { bucket, term_hash },
@@ -260,11 +258,11 @@ impl<'conf, 'db> SstWriter<'conf, 'db> {
         &mut self,
         bucket: Bucket<'_>,
         object_iid: GenericIid,
-        term_to_iids: &mut IndexMap<StoreTermHash, Vec<TermToIidsEntry>>,
+        term_to_iids: impl Iterator<Item = (StoreTermHash, Vec<TermToIidsEntry>)>,
     ) {
         use zerocopy::IntoBytes as _;
 
-        for (term_hash, entries) in term_to_iids.drain(..) {
+        for (term_hash, entries) in term_to_iids {
             sst_put(
                 &mut self.sst_per_iid,
                 keys::TermToFragments {

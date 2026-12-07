@@ -1207,7 +1207,7 @@ impl ChannelCommandIngest {
                     #[cfg(feature = "experimental-api")]
                     "TS_MICROS" => match meta_value.parse::<i64>() {
                         Ok(micros) => {
-                            options.1.timestamp = Some(sonic::store::kv::Timestamp::new(micros));
+                            options.1.timestamp = Some(sonic::store::Timestamp::new(micros));
                             Ok(())
                         }
                         Err(_error) => Err(ChannelCommandBase::make_error_invalid_meta_value(

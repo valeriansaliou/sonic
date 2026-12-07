@@ -512,6 +512,82 @@ impl FragmentCount {
     }
 }
 
+// MARK: - Timestamp
+
+const TS_DEFAULT: little_endian::I64 = little_endian::I64::new(i64::MIN);
+
+// WARN: It’s important to use an encoding that’s compatible no matter the
+//   system endianness!
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(zerocopy::FromBytes, zerocopy::Immutable, zerocopy::KnownLayout)]
+#[derive(zerocopy::IntoBytes)]
+#[repr(transparent)]
+pub struct Timestamp {
+    micros: little_endian::I64,
+}
+
+impl Timestamp {
+    #[inline]
+    pub const fn new(micros: i64) -> Self {
+        Self {
+            micros: little_endian::I64::new(micros),
+        }
+    }
+}
+
+impl From<std::time::SystemTime> for Timestamp {
+    #[inline]
+    fn from(time: std::time::SystemTime) -> Self {
+        let mut micros = crate::util::i128_to_i64_lossy({
+            use crate::util::u128_to_i128_lossy;
+            use std::time::UNIX_EPOCH;
+
+            match time.duration_since(UNIX_EPOCH) {
+                Ok(duration) => u128_to_i128_lossy(duration.as_micros()),
+                Err(error) => -u128_to_i128_lossy(error.duration().as_micros()),
+            }
+        });
+
+        // `TS_DEFAULT` is a reserved value. Because timestamps have
+        // microsecond precision, and a 1 microsecond difference makes no
+        // difference in a real world Sonic index, we can just add one µs
+        // instead of refusing the value later or misinterpreting it.
+        if micros == TS_DEFAULT.get() {
+            const _: () = debug_assert!(TS_DEFAULT.get() < i64::MAX);
+
+            // SAFETY: `micros < i64::MAX`
+            micros = unsafe { micros.unchecked_add(1) };
+        }
+
+        Self {
+            micros: little_endian::I64::from(micros),
+        }
+    }
+}
+
+#[cfg(feature = "time")]
+impl From<time::Timestamp> for Timestamp {
+    #[inline]
+    fn from(time: time::Timestamp) -> Self {
+        Self::from(std::time::SystemTime::from(time))
+    }
+}
+
+impl Default for Timestamp {
+    #[inline]
+    fn default() -> Self {
+        Self { micros: TS_DEFAULT }
+    }
+}
+
+impl std::fmt::Debug for Timestamp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { micros } = self;
+
+        write!(f, "{micros}µs")
+    }
+}
+
 // MARK: - Tests
 
 #[cfg(test)]

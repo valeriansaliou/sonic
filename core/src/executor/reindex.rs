@@ -28,12 +28,13 @@ use crate::lexer::preprocessor::Preprocessor;
 use crate::store::fst::{FstStoreId, FstStorePool};
 use crate::store::kv::encoding::ToKvKeyPart as _;
 use crate::store::kv::raw::SstWriter;
-use crate::store::kv::{IidToTermsEntry, KvStore, KvStoreId, TermToIidsEntry, Timestamp};
+use crate::store::kv::{IidToTermsEntry, KvStore, KvStoreId, TermToIidsEntry};
 use crate::store::object::keys::{extract_bucket, extract_fragment_oid, extract_object_oid};
 use crate::store::object::{FragmentMetadata, ObjectStore};
 use crate::store::{
     Bucket, BucketOwned, CollectionHash, FragmentCount, GenericIid, GenericOid, GenericOidOwned,
     GenericRocksDbStoreExt as _, IidIncr, ObjectCount, RawIidNative, StoreItemPart, StoreTermHash,
+    Timestamp,
 };
 
 const NO_POISONING: &str = "Locks should never get poisoned. If they do, we should abort anyway.";
@@ -193,7 +194,7 @@ struct PerCollectionContext<'conf, 'db> {
     sst_writer: SstWriter<'conf, 'db>,
 
     // PERF: Reuse map across all buckets to allocate less.
-    bucket_term_to_objects: IndexMap<StoreTermHash, Vec<TermToIidsEntry>>,
+    bucket_term_to_objects: IndexMap<StoreTermHash, Vec<(TermToIidsEntry, Timestamp)>>,
 
     // PERF: Reuse set across all buckets to allocate less.
     bucket_terms: IndexSet<Box<[u8]>>,
@@ -270,8 +271,7 @@ fn index_bucket(
         // Sort entries.
         for entries in ctx.bucket_term_to_objects.values_mut() {
             entries.sort_by(|a, b| {
-                (a.tf().cmp(&b.tf()).reverse())
-                    .then_with(|| a.timestamp().cmp(b.timestamp()).reverse())
+                (a.0.tf().cmp(&b.0.tf()).reverse()).then_with(|| a.1.cmp(&b.1).reverse())
             });
         }
 
@@ -280,8 +280,16 @@ fn index_bucket(
             .sort_unstable_by_key(|term_hash, _| term_hash.to_kv_key_part());
 
         // Write entries.
-        ctx.sst_writer
-            .set_bucket_term_to_objects(bucket, &mut ctx.bucket_term_to_objects);
+        // TODO(perf): Find a way to not re-allocate a vec for every term here.
+        //   Maybe store the timestamps separately so we can sort but have the
+        //   entry vecs ready? Not sure it would result in less allocations,
+        //   benchmark it. Same goes for `object_term_to_fragments`.
+        ctx.sst_writer.set_bucket_term_to_objects(
+            bucket,
+            ctx.bucket_term_to_objects
+                .drain(..)
+                .map(|(term, vec)| (term, vec.into_iter().map(|(entry, _ts)| entry).collect())),
+        );
     }
 
     ctx.sst_writer.set_bucket_metas(
@@ -331,7 +339,7 @@ fn index_object(
     preprocessor: &Preprocessor,
     sst_writer: &mut SstWriter,
     object_store: &ObjectStore,
-    bucket_term_to_objects: &mut IndexMap<StoreTermHash, Vec<TermToIidsEntry>>,
+    bucket_term_to_objects: &mut IndexMap<StoreTermHash, Vec<(TermToIidsEntry, Timestamp)>>,
     bucket_terms: &mut IndexSet<Box<[u8]>>,
     object_terms: &mut IndexMap<StoreTermHash, (u8, Timestamp)>,
     fragment_terms: &mut HashMap<StoreTermHash, u8>,
@@ -407,7 +415,7 @@ fn index_object(
 
     // Index fragments.
     let fragment_count: RawIidNative = {
-        let mut term_to_fragment_iids: IndexMap<StoreTermHash, Vec<TermToIidsEntry>> =
+        let mut term_to_fragment_iids: IndexMap<StoreTermHash, Vec<(TermToIidsEntry, Timestamp)>> =
             IndexMap::new();
 
         // Clone `object_oid` to untie lifetime from `object_prefix`.
@@ -466,8 +474,7 @@ fn index_object(
             // Sort entries.
             for entries in term_to_fragment_iids.values_mut() {
                 entries.sort_by(|a, b| {
-                    (a.tf().cmp(&b.tf()).reverse())
-                        .then_with(|| a.timestamp().cmp(b.timestamp()).reverse())
+                    (a.0.tf().cmp(&b.0.tf()).reverse()).then_with(|| a.1.cmp(&b.1).reverse())
                 });
             }
 
@@ -475,7 +482,13 @@ fn index_object(
             term_to_fragment_iids.sort_unstable_by_key(|term_hash, _| term_hash.to_kv_key_part());
 
             // Write entries.
-            sst_writer.set_object_term_to_fragments(bucket, object_iid, &mut term_to_fragment_iids);
+            sst_writer.set_object_term_to_fragments(
+                bucket,
+                object_iid,
+                term_to_fragment_iids
+                    .drain(..)
+                    .map(|(term, vec)| (term, vec.into_iter().map(|(entry, _ts)| entry).collect())),
+            );
         }
 
         fragment_count
@@ -506,14 +519,14 @@ fn index_object(
 }
 
 fn merge_bucket_terms(
-    bucket_term_to_objects: &mut IndexMap<StoreTermHash, Vec<TermToIidsEntry>>,
+    bucket_term_to_objects: &mut IndexMap<StoreTermHash, Vec<(TermToIidsEntry, Timestamp)>>,
     object_iid: GenericIid,
     object_terms: &mut IndexMap<StoreTermHash, (u8, Timestamp)>,
 ) {
     use indexmap::map::Entry;
 
     for (term_hash, (tf, timestamp)) in object_terms.drain(..) {
-        let fragment_term_entry = TermToIidsEntry::new(object_iid, tf, timestamp);
+        let fragment_term_entry = (TermToIidsEntry::new(object_iid, tf), timestamp);
 
         match bucket_term_to_objects.entry(term_hash) {
             Entry::Occupied(mut entry) => {
@@ -542,7 +555,7 @@ fn index_fragment(
     bucket_terms: &mut IndexSet<Box<[u8]>>,
     object_terms: &mut IndexMap<StoreTermHash, (u8, Timestamp)>,
     fragment_terms: &mut HashMap<StoreTermHash, u8>,
-    term_to_fragment_iids: &mut IndexMap<StoreTermHash, Vec<TermToIidsEntry>>,
+    term_to_fragment_iids: &mut IndexMap<StoreTermHash, Vec<(TermToIidsEntry, Timestamp)>>,
     read_opts: &rocksdb::ReadOptions,
 ) -> Result<(), crate::Error> {
     let fragment_oid = extract_fragment_oid(&fragment_prefix, object_prefix_len);
@@ -575,7 +588,7 @@ fn index_fragment(
 
         merge_object_terms(object_terms, term_hash, tf, fragment_timestamp);
 
-        let fragment_term_entry = TermToIidsEntry::new(fragment_iid, tf, fragment_timestamp);
+        let fragment_term_entry = (TermToIidsEntry::new(fragment_iid, tf), fragment_timestamp);
 
         match term_to_fragment_iids.entry(term_hash) {
             Entry::Occupied(mut entry) => {

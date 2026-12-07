@@ -28,19 +28,8 @@ pub const AVERAGE_MERGE_RATIO: u8 = 4;
 /// because we want merge operations to be associative (more efficient) we must
 /// keep the same layout for operands and storage. Instead of adding a whole
 /// byte to indicate “to delete”, which would be wasted in the index, we
-/// leverage the immense value space of `timestamp` (`u64`) and indicate
-/// deletion by using the following magic number.
-///
-/// This way, we can update the timestamp or the tf of an entry without reading
-/// the database, by simply setting the other value to `0` (a `tf` of `0` is a
-/// no-op in an addition, and a timestamp of `0` can be ignored as it makes no
-/// sense in practice).
-pub(crate) const TS_TOMBSTONE: Timestamp = Timestamp {
-    micros: little_endian::I64::new(i64::MAX - 42),
-};
-
-/// See [`TS_TOMBSTONE`].
-const TS_DEFAULT: little_endian::I64 = little_endian::I64::new(i64::MIN);
+/// leverage the tf value `0` to indicate deletion.
+pub(crate) const TF_TOMBSTONE: u8 = 0;
 
 #[tracing::instrument(
     level = "trace",
@@ -201,11 +190,11 @@ fn test_merge_term_to_iids_tf() {
     use zerocopy::IntoBytes as _;
 
     fn entry(iid: impl Into<GenericIid>, tf: u8) -> TermToIidsEntry {
-        TermToIidsEntry::new(iid.into(), tf, Timestamp::from(time::Timestamp::UNIX_EPOCH))
+        TermToIidsEntry::new(iid.into(), tf)
     }
 
     fn tombstone(iid: impl Into<GenericIid>) -> TermToIidsEntry {
-        TermToIidsEntry::new(iid.into(), 0, TS_TOMBSTONE)
+        TermToIidsEntry::new(iid.into(), TF_TOMBSTONE)
     }
 
     let existing = [
@@ -238,49 +227,6 @@ fn test_merge_term_to_iids_tf() {
         entry(3, 23), // IID 3 should be the first (highest tf + most recent)
         entry(0, 23),
         entry(2, 2), // IID 2 should be last (lowest tf)
-    ];
-
-    assert_eq!(res, expected.as_bytes());
-}
-
-/// Checks that timestamp is used for sorting, and that it has a lower
-/// precedence than tf.
-#[cfg(test)]
-#[test]
-fn test_merge_term_to_iids_ts() {
-    use zerocopy::IntoBytes as _;
-
-    fn entry(iid: impl Into<GenericIid>, tf: u8, ts: i64) -> TermToIidsEntry {
-        TermToIidsEntry::new(iid.into(), tf, Timestamp { micros: ts.into() })
-    }
-
-    let existing = [
-        entry(0, 11, 1000), // IID 0
-        entry(1, 12, 1001), // IID 1
-        entry(2, 12, 1002), // IID 2
-    ];
-
-    let op1 = [
-        entry(0, 0, 1005), // Update IID 0 timestamp
-        entry(3, 12, 995), // PUSH IID 3 (new)
-        entry(2, 0, 990),  // Update IID 2 timestamp
-    ];
-    let op2 = [
-        entry(0, 0, 1006), // Update IID 0 timestamp
-        entry(0, 0, 1007), // Update IID 0 timestamp
-    ];
-
-    let res = merge_int_set_diffs::<TermToIidsEntry>(
-        Some(existing.as_bytes()),
-        [op1.as_bytes(), op2.as_bytes()].into_iter(),
-    )
-    .unwrap();
-
-    let expected = [
-        entry(1, 12, 1001), // IID 1 should be first (highest tf + most recent)
-        entry(3, 12, 995),  // IID 3 should be second (highest tf + not most recent)
-        entry(2, 12, 990),  // IID 2 should be second (highest tf + least recent)
-        entry(0, 11, 1007), // IID 0 should be last (lowest tf)
     ];
 
     assert_eq!(res, expected.as_bytes());
@@ -398,133 +344,32 @@ pub struct TermToIidsEntry {
     //   to have almost the same score. Saving one byte here is a huge win in terms
     //   of index size so it’s a worth it trade-off.
     tf: u8,
-
-    /// Timestamp associated to the object/fragment.
-    ///
-    /// While ingestion order used to be sufficient to keep data ordered, Sonic
-    /// v2 bulk ingestion and index migration paths make it impossible to keep
-    /// such information (and be correct). Because Sonic should still prioritize
-    /// recent entries over old ones in case of scoring ties, we must store a
-    /// timestamp.
-    ///
-    /// It’s unfortunate we have to use 8 whole bytes for this, but using 4
-    /// would limit timestamps to `2106-02-07` which isn’t acceptable. By
-    /// switching to 64-bit, we can support microsecond precision while still
-    /// supporting basically any timestamp. Because Sonic operations are in the
-    /// microsecond range, we can store a default timestamp of “now” to avoid
-    /// forcing Sonic users to provide one, without worrying about conflicts
-    /// (which would be numerous with second precision during a bulk ingestion).
-    timestamp: Timestamp,
-}
-
-// WARN: It’s important to use an encoding that’s compatible no matter the
-//   system endianness!
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[derive(zerocopy::FromBytes, zerocopy::Immutable, zerocopy::KnownLayout)]
-#[derive(zerocopy::IntoBytes)]
-#[repr(transparent)]
-pub struct Timestamp {
-    micros: little_endian::I64,
-}
-
-impl Timestamp {
-    #[inline]
-    pub const fn new(micros: i64) -> Self {
-        Self {
-            micros: little_endian::I64::new(micros),
-        }
-    }
-}
-
-impl From<std::time::SystemTime> for Timestamp {
-    #[inline]
-    fn from(time: std::time::SystemTime) -> Self {
-        let mut micros = crate::util::i128_to_i64_lossy({
-            use crate::util::u128_to_i128_lossy;
-            use std::time::UNIX_EPOCH;
-
-            match time.duration_since(UNIX_EPOCH) {
-                Ok(duration) => u128_to_i128_lossy(duration.as_micros()),
-                Err(error) => -u128_to_i128_lossy(error.duration().as_micros()),
-            }
-        });
-
-        // `TS_TOMBSTONE` and `0` are reserved values. Because timestamps have
-        // microsecond precision, and a 1 microsecond difference makes no
-        // difference in a real world Sonic index, we can just add one µs
-        // instead of refusing the value later or misinterpreting it.
-        if micros == TS_DEFAULT.get() || micros == TS_TOMBSTONE.micros.get() {
-            const _: () = debug_assert!(TS_DEFAULT.get() < i64::MAX);
-            const _: () = debug_assert!(TS_TOMBSTONE.micros.get() < i64::MAX);
-
-            // SAFETY: `micros < i64::MAX`
-            micros = unsafe { micros.unchecked_add(1) };
-        }
-
-        Self {
-            micros: little_endian::I64::from(micros),
-        }
-    }
-}
-
-#[cfg(feature = "time")]
-impl From<time::Timestamp> for Timestamp {
-    #[inline]
-    fn from(time: time::Timestamp) -> Self {
-        Self::from(std::time::SystemTime::from(time))
-    }
-}
-
-impl Default for Timestamp {
-    #[inline]
-    fn default() -> Self {
-        Self { micros: TS_DEFAULT }
-    }
-}
-
-impl std::fmt::Debug for Timestamp {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Self { micros } = self;
-
-        write!(f, "{micros}µs")
-    }
 }
 
 impl Mergeable for TermToIidsEntry {
     type Key = RawIid;
-    type Value = (u8, Timestamp);
+    type Value = u8;
 
     fn merge_in(&self, map: &mut IndexMap<Self::Key, Self::Value>) {
         map.entry(self.iid)
             .and_modify(|acc| {
-                if self.timestamp == TS_TOMBSTONE {
-                    acc.1 = TS_TOMBSTONE;
-                    acc.0 = 0;
+                if self.tf == TF_TOMBSTONE {
+                    *acc = 0;
                 } else {
-                    acc.0 = acc.0.saturating_add(self.tf);
-                    if self.timestamp.micros != TS_DEFAULT {
-                        acc.1 = self.timestamp;
-                    }
+                    *acc = acc.saturating_add(self.tf);
                 }
             })
-            .or_insert((self.tf, self.timestamp));
+            .or_insert(self.tf);
     }
 
-    fn cmp(
-        _k1: &RawIid,
-        v1: &(u8, Timestamp),
-        _k2: &RawIid,
-        v2: &(u8, Timestamp),
-    ) -> std::cmp::Ordering {
-        v1.0.cmp(&v2.0)
-            .reverse()
-            .then_with(|| v1.1.cmp(&v2.1).reverse())
+    fn cmp(_k1: &RawIid, v1: &u8, _k2: &RawIid, v2: &u8) -> std::cmp::Ordering {
+        v1.cmp(&v2).reverse()
     }
 
     #[inline]
     fn should_keep(&self) -> bool {
         // NOTE: This is where tombstones are taken into account.
-        self.timestamp != TS_TOMBSTONE
+        self.tf != TF_TOMBSTONE
     }
 
     #[inline]
@@ -535,11 +380,10 @@ impl Mergeable for TermToIidsEntry {
 
 impl TermToIidsEntry {
     #[inline]
-    pub const fn new(iid: GenericIid, tf: u8, timestamp: Timestamp) -> Self {
+    pub const fn new(iid: GenericIid, tf: u8) -> Self {
         Self {
             iid: iid.into_inner(),
             tf,
-            timestamp,
         }
     }
 
@@ -552,17 +396,12 @@ impl TermToIidsEntry {
     pub const fn tf(&self) -> u8 {
         self.tf
     }
-
-    #[inline]
-    pub const fn timestamp(&self) -> &Timestamp {
-        &self.timestamp
-    }
 }
 
-impl From<(RawIid, (u8, Timestamp))> for TermToIidsEntry {
+impl From<(RawIid, u8)> for TermToIidsEntry {
     #[inline]
-    fn from((iid, (tf, timestamp)): (RawIid, (u8, Timestamp))) -> Self {
-        Self { iid, tf, timestamp }
+    fn from((iid, tf): (RawIid, u8)) -> Self {
+        Self { iid, tf }
     }
 }
 
