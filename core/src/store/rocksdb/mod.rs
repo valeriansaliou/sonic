@@ -177,6 +177,9 @@ pub(crate) trait GenericRocksDbStoreExt {
 
     #[allow(dead_code, reason = "Helpful to have around during debugging")]
     fn dump_levels(&self);
+
+    #[allow(dead_code, reason = "Helpful to have around during debugging")]
+    fn approximate_size(&self) -> u64;
 }
 
 impl<Store: GenericRocksDbStore> GenericRocksDbStoreExt for Store {
@@ -216,6 +219,18 @@ impl<Store: GenericRocksDbStore> GenericRocksDbStoreExt for Store {
         for f in db.live_files().unwrap() {
             println!("L{} {} {} bytes", f.level, f.name, f.size);
         }
+    }
+
+    fn approximate_size(&self) -> u64 {
+        let start_key = &[u8::MIN];
+        // NOTE: Second byte is the first byte of a bucket ID, which cannot
+        //   contain `u8::MAX`, so we’re fine.
+        let end_key = &[u8::MAX, u8::MAX];
+
+        self.database()
+            .get_approximate_sizes(&[rocksdb::Range::new(start_key, end_key)])
+            .into_iter()
+            .sum()
     }
 }
 

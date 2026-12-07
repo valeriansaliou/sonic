@@ -37,13 +37,6 @@ use crate::store::{
 };
 use crate::util::u64_to_i64_lossy;
 
-/// This is an empirical value, which represents the average ratio between the
-/// size of the KV store compared to the Object store.
-///
-/// It highly depends on compression, data structure, etc. so it’s far from
-/// being exact, but it’s a good enough estimate for heuristics.
-const AVERAGE_KV_SIZE_RATIO: u8 = 2;
-
 const NO_POISONING: &str = "Locks should never get poisoned. If they do, we should abort anyway.";
 const STORE_CREATED: &str = "Store should have been created.";
 
@@ -136,23 +129,11 @@ impl<'a> super::Executor<'a> {
                     let mut sst_writer = {
                         let kv_conf = &self.app_conf.store.kv.database;
 
-                        let target_sst_file_size: u64 =
-                            match (kv_conf.max_open_files, kv_conf.target_file_size_base) {
-                                (Some(max_open_files), _) => {
-                                    let max_open_files: u64 =
-                                        u64::try_from(max_open_files.max(u64::MIN as i32)).unwrap();
-
-                                    let approximate_kv_index_size = object_store
-                                        .approximate_size()
-                                        .saturating_mul(u64::from(AVERAGE_KV_SIZE_RATIO));
-
-                                    approximate_kv_index_size.div_ceil(max_open_files)
-                                }
-                                (None, Some(target_file_size_base)) => {
-                                    target_file_size_base.saturating_mul(4)
-                                }
-                                (None, None) => 256 * 1024 * 1024, // 256 MiB
-                            };
+                        let default_target: u64 = 128 * 1024 * 1024; // 128 MiB
+                        let target_sst_file_size: u64 = match kv_conf.target_file_size_base {
+                            Some(base) => base.saturating_mul(2),
+                            None => default_target,
+                        };
 
                         // NOTE: `std::thread::ThreadId::as_u64` is unstable.
                         let thread_id = rayon::current_thread_index()
