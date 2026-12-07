@@ -124,7 +124,6 @@ impl LoggerConfig {
                 let _ = rustls::crypto::ring::default_provider().install_default();
             }
 
-            let fixme = "unwraps";
             let otel_tracing_config = TracingConfig::production()
                 .with_logs(false)
                 .with_log_directives("trace")
