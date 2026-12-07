@@ -204,6 +204,16 @@ impl self::LowLevelChannel {
         while let Some((recv_item_id, recv_cmd_len, receiver, callback_payload)) =
             cmd_buffer.pop_front()
         {
+            // Queue more commands.
+            fill_pipeline(
+                &pipelining_options,
+                &mut items,
+                &mut cmd_buffer,
+                &mut in_flight_bytes,
+                self,
+                action,
+            )?;
+
             // NOTE: This works for non-identified operations (e.g. `PUSH`) as
             //   Sonic guarantees that responses will come in the same order as
             //   requests were received.
@@ -219,16 +229,6 @@ impl self::LowLevelChannel {
                 }
                 Err(error) => return Err(Box::new(error)),
             };
-
-            // Queue more commands.
-            fill_pipeline(
-                &pipelining_options,
-                &mut items,
-                &mut cmd_buffer,
-                &mut in_flight_bytes,
-                self,
-                action,
-            )?;
 
             callback(recv_item_id, cmd_res, callback_payload)?;
         }
