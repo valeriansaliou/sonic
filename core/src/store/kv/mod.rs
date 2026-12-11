@@ -274,7 +274,8 @@ impl KvStore {
             INCOMPRESSIBLE_CF_NAME => {
                 cf_options.set_merge_operator_associative("kv_merge", merge::kv_merge_operator);
 
-                // Never compress this CF.
+                // PERF: Never compress this CF. According to benchmarks,
+                //   compressing this CF causes a -45% compaction throughput.
                 cf_options.set_compression_type(rocksdb::DBCompressionType::None);
                 cf_options.set_wal_compression_type(rocksdb::DBCompressionType::None);
                 cf_options.set_blob_compression_type(rocksdb::DBCompressionType::None);
