@@ -730,10 +730,10 @@ impl ScoringMatrix {
                 .flatten()
                 .take(retain_word_objects)
             {
-                let iid = term_to_iids_entry.iid();
+                let iid = term_to_iids_entry.key;
 
-                let tf = term_to_iids_entry.tf();
-                let bm25_score = weight * bm25_lite(tf, *idf);
+                let tf = term_to_iids_entry.value;
+                let bm25_score = weight * bm25_lite(*tf, *idf);
 
                 scoring_matrix.set_score(iid, bm25_score, term_idx, accept_new_iids);
             }
@@ -827,8 +827,8 @@ impl ScoringMatrix {
             let idf = token.idf;
 
             for entry in term_to_iids_entries {
-                if let Some(&iid_idx) = to_backfill.get(&entry.iid()) {
-                    let score: f32 = weight * bm25_lite(entry.tf(), idf);
+                if let Some(&iid_idx) = to_backfill.get(&entry.key) {
+                    let score: f32 = weight * bm25_lite(*entry.value, idf);
 
                     self.map[iid_idx][term_idx] = Some(score);
                 }

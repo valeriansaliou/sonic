@@ -13,6 +13,9 @@ pub(super) type Hash = u32;
 
 // MARK: IID
 
+// WARN: It’s important to use a raw encoding that’s compatible no matter the
+//   system’s endianness!
+
 #[cfg(not(feature = "short-iids"))]
 mod iid_defs {
     pub(crate) type RawIid = zerocopy::little_endian::U64;
@@ -37,9 +40,9 @@ mod iid_defs {
 
 pub(crate) use iid_defs::*;
 
-#[derive(zerocopy::FromBytes, zerocopy::Immutable, zerocopy::KnownLayout)]
-#[derive(zerocopy::IntoBytes)]
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd)]
+#[derive(zerocopy::KnownLayout, zerocopy::Unaligned)]
+#[derive(zerocopy::Immutable, zerocopy::IntoBytes, zerocopy::FromBytes)]
 #[repr(transparent)]
 pub struct GenericIid(RawIid);
 
@@ -410,6 +413,29 @@ impl StoreItemBuilder {
         Ok((collection, bucket, object, fragment))
     }
 }
+
+// MARK: Term frequency
+
+pub type Tf = TermFrequency;
+
+// NOTE: It’s okay to use a u8 here, as BM25 saturation causes tf values > 256
+//   to have almost the same score. Saving one byte here is a huge win in terms
+//   of index size so it’s a worth it trade-off.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(zerocopy::KnownLayout, zerocopy::Unaligned)]
+#[derive(zerocopy::Immutable, zerocopy::IntoBytes, zerocopy::FromBytes)]
+#[repr(transparent)]
+pub struct TermFrequency(u8);
+
+impl TermFrequency {
+    pub fn increment(&mut self, value: u8) {
+        *self = Self(self.0.saturating_add(value));
+    }
+}
+
+impl_primitive_wrapper_utils!(TermFrequency(u8));
+crate::util::impl_transparent_wrapper_utils!(Debug for TermFrequency(u8));
+crate::util::impl_transparent_wrapper_utils!(AddAssign for TermFrequency(u8));
 
 // MARK: IIDIncr counter
 

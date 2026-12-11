@@ -5,6 +5,7 @@
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
 use std::hash::Hash;
+use std::ops::AddAssign;
 
 use hashbrown::HashSet;
 use indexmap::IndexMap;
@@ -21,15 +22,6 @@ use crate::{AttachResult as _, Context};
 ///
 /// We just put it here hoping it’ll stay in sync with its related code.
 pub const AVERAGE_MERGE_RATIO: u8 = 4;
-
-/// Magic number used to indicate a `TermToIidsEntry` should be deleted.
-///
-/// `TermToIidsEntry` merge operations need to be able to remove entries, but
-/// because we want merge operations to be associative (more efficient) we must
-/// keep the same layout for operands and storage. Instead of adding a whole
-/// byte to indicate “to delete”, which would be wasted in the index, we
-/// leverage the tf value `0` to indicate deletion.
-pub(crate) const TF_TOMBSTONE: u8 = 0;
 
 #[tracing::instrument(
     level = "trace",
@@ -52,7 +44,7 @@ pub(super) fn kv_merge_operator(
     match key_variant {
         K::ObjectIidToTerms => unique_int_list::<4>(existing_val, operands),
         K::TermToObjects | K::TermToFragments => {
-            merge_int_set_diffs::<TermToIidsEntry>(existing_val, operands.iter())
+            merge_map_diffs::<RawIid, Tf>(existing_val, operands.iter())
         }
         K::ObjectFragmentCount => merge_int_counter::<8, FragmentCount>(
             existing_val,
@@ -117,68 +109,61 @@ fn unique_int_list<const WORD_LEN: usize>(
     Some(res)
 }
 
-trait Mergeable {
-    type Key: Eq + Hash;
-    type Value;
-
-    fn merge_in(&self, map: &mut IndexMap<Self::Key, Self::Value>);
-
-    fn cmp(
-        k1: &Self::Key,
-        v1: &Self::Value,
-        k2: &Self::Key,
-        v2: &Self::Value,
-    ) -> std::cmp::Ordering;
-
-    fn should_keep(&self) -> bool;
-
-    fn as_bytes(&self) -> &[u8];
-}
-
-/// This efficiently adds **and removes** new values to an existing slice,
-/// removing duplicates along the way.
-fn merge_int_set_diffs<'op, T>(
-    existing_val: Option<&[u8]>,
+/// This efficiently merges map diffs, adding values together if a key already
+/// exists.
+fn merge_map_diffs<'op, K, V>(
+    existing_val: Option<&'op [u8]>,
     operands: impl Iterator<Item = &'op [u8]>,
 ) -> Option<Vec<u8>>
 where
-    T: Mergeable,
-    T: Sized + zerocopy::FromBytes + zerocopy::Immutable,
-    T: From<(T::Key, T::Value)>,
+    K: Copy + Eq + Hash,
+    V: Copy + Mergeable + AddAssign,
+    MapEntry<K, V>: zerocopy::FromBytes + zerocopy::IntoBytes + zerocopy::Immutable,
 {
-    use zerocopy::FromBytes as _;
-
-    // SAFETY: Diffs are encoded and decoded by `zerocopy`, which ensures layout stays coherent.
-
     let current: &[u8] = existing_val.unwrap_or_default();
-    let current_states: &[T] = <[T]>::ref_from_bytes(current).unwrap();
+    let (_, starting_set) = MapDiff::from_bytes(current).unwrap();
 
-    // NOTE: Chances are very high the final set will be at least `current_states.len()`
+    // NOTE: Chances are very high the final set will be at least `starting_set.len()`
     //   long (unless most diffs are deletions). `IndexMap::with_capacity` is $O(n)$ and
     //   a lot of entries might get de-duplicated so we better not pre-allocate that much.
-    let mut map: IndexMap<T::Key, T::Value> = IndexMap::with_capacity(current_states.len());
+    let mut map: IndexMap<&K, V> = IndexMap::with_capacity(starting_set.len());
 
-    for state in current_states {
-        state.merge_in(&mut map);
-    }
+    map.extend(starting_set.iter().map(|e| (&e.key, e.value)));
 
     for op in operands {
-        let diffs: &[T] = <[T]>::ref_from_bytes(op).unwrap();
+        let (tag, entries) = MapDiff::from_bytes(op).unwrap();
 
-        for diff in diffs {
-            diff.merge_in(&mut map);
+        match tag {
+            MAP_DIFF_TAG_ADD => {
+                for entry in entries.iter() {
+                    map.entry(&entry.key)
+                        .and_modify(|current| current.add_assign(entry.value))
+                        .or_insert(entry.value);
+                }
+            }
+            MAP_DIFF_TAG_DELETE => {
+                for entry in entries.iter() {
+                    map.shift_remove(&entry.key);
+                }
+            }
+            _ => unreachable!(),
         }
     }
 
     // NOTE: We reverse the sort here then reverse the iterator later so we can
     //   have a stable sort that gives higher precedence to latest values.
-    map.sort_by(|k1, v1, k2, v2| T::cmp(k1, v1, k2, v2).reverse());
+    map.sort_by(|_k1, v1, _k2, v2| Mergeable::cmp(v1, v2).reverse());
 
-    let mut res = Vec::with_capacity(map.len());
-
-    for diff in map.into_iter().rev().map(T::from).filter(T::should_keep) {
-        res.extend_from_slice(diff.as_bytes());
-    }
+    // PERF: Instead of collecting entries into a `Vec` just so we can construct
+    //   a `MapDiff`, we manually write the bytes following the same layout as
+    //   `MapDiff`. It could lead to incoherences, but tests would detect them
+    //   so we’re fine.
+    let res = MapDiffAction::Set(
+        map.into_iter()
+            .rev()
+            .map(|(&k, v)| MapEntry { key: k, value: v }),
+    )
+    .into_bytes();
 
     Some(res)
 }
@@ -190,35 +175,45 @@ fn test_merge_term_to_iids_tf() {
     use zerocopy::IntoBytes as _;
 
     fn entry(iid: impl Into<GenericIid>, tf: u8) -> TermToIidsEntry {
-        TermToIidsEntry::new(iid.into(), tf)
+        TermToIidsEntry::new(iid.into(), tf.into())
     }
 
-    fn tombstone(iid: impl Into<GenericIid>) -> TermToIidsEntry {
-        TermToIidsEntry::new(iid.into(), TF_TOMBSTONE)
+    fn set<const LEN: usize>(entries: [TermToIidsEntry; LEN]) -> Vec<u8> {
+        MapDiffAction::Set(entries.into_iter()).into_bytes()
+    }
+    fn add<const LEN: usize>(entries: [TermToIidsEntry; LEN]) -> Vec<u8> {
+        MapDiffAction::add(entries).into_bytes()
+    }
+    fn delete<const LEN: usize>(entries: [TermToIidsEntry; LEN]) -> Vec<u8> {
+        MapDiffAction::delete(entries).into_bytes()
     }
 
-    let existing = [
+    let existing = set([
         entry(0, 11), // IID 0
         entry(1, 12), // IID 1
         entry(2, 13), // IID 2
-    ];
+    ]);
 
-    let op1 = [
+    let op1 = add([
         entry(0, 3),  // PUSH again on IID 0
         entry(3, 14), // PUSH IID 3 (new)
-        tombstone(2), // FLUSHO IID 2
-    ];
-    let op2 = [
-        entry(0, 4),  // PUSH again on IID 0
-        tombstone(1), // FLUSHO IID 1
-        entry(2, 2),  // PUSH again on IID 2 (re-index)
-        entry(0, 5),  // PUSH again on IID 0
-        entry(3, 9),  // PUSH again on IID 3
-    ];
+    ]);
+    let op2 = delete([
+        entry(2, 0), // FLUSHO IID 2
+    ]);
+    let op3 = add([
+        entry(0, 4), // PUSH again on IID 0
+        entry(2, 2), // PUSH again on IID 2 (re-index)
+        entry(0, 5), // PUSH again on IID 0
+        entry(3, 9), // PUSH again on IID 3
+    ]);
+    let op4 = delete([
+        entry(1, 0), // FLUSHO IID 1
+    ]);
 
-    let res = merge_int_set_diffs::<TermToIidsEntry>(
-        Some(existing.as_bytes()),
-        [op1.as_bytes(), op2.as_bytes()].into_iter(),
+    let res = merge_map_diffs::<RawIid, Tf>(
+        Some(existing.as_slice()),
+        [op1, op2, op3, op4].iter().map(Vec::as_slice),
     )
     .unwrap();
 
@@ -325,83 +320,123 @@ where
     Some(res.as_bytes().to_vec())
 }
 
-// MARK: Term-To-IIDs
+// MARK: Generic map diff
 
-// WARN: It’s important to use an encoding that’s compatible no matter the
-//   system endianness!
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[derive(
-    zerocopy::FromBytes,
-    zerocopy::IntoBytes,
-    zerocopy::Immutable,
-    zerocopy::Unaligned
-)]
-#[repr(C, packed)]
-pub struct TermToIidsEntry {
-    iid: RawIid,
-
-    // NOTE: It’s okay to use a u8 here, as BM25 saturation causes tf values > 256
-    //   to have almost the same score. Saving one byte here is a huge win in terms
-    //   of index size so it’s a worth it trade-off.
-    tf: u8,
+pub(crate) trait Mergeable {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering;
 }
 
-impl Mergeable for TermToIidsEntry {
-    type Key = RawIid;
-    type Value = u8;
+pub enum MapDiffAction<I: ExactSizeIterator>
+where
+    I::Item: zerocopy::IntoBytes + zerocopy::Immutable,
+{
+    Set(I),
+    Add(I),
+    Delete(I),
+}
 
-    fn merge_in(&self, map: &mut IndexMap<Self::Key, Self::Value>) {
-        map.entry(self.iid)
-            .and_modify(|acc| {
-                if self.tf == TF_TOMBSTONE {
-                    *acc = 0;
-                } else {
-                    *acc = acc.saturating_add(self.tf);
-                }
-            })
-            .or_insert(self.tf);
+const MAP_DIFF_TAG_ADD: u8 = 1;
+const MAP_DIFF_TAG_DELETE: u8 = 2;
+
+impl<I: ExactSizeIterator> MapDiffAction<I>
+where
+    I::Item: zerocopy::IntoBytes + zerocopy::Immutable,
+{
+    pub fn add<T: IntoIterator<IntoIter = I>>(val: T) -> Self {
+        Self::Add(val.into_iter())
     }
 
-    fn cmp(_k1: &RawIid, v1: &u8, _k2: &RawIid, v2: &u8) -> std::cmp::Ordering {
-        v1.cmp(&v2).reverse()
+    pub fn delete<T: IntoIterator<IntoIter = I>>(val: T) -> Self {
+        Self::Delete(val.into_iter())
     }
 
-    #[inline]
-    fn should_keep(&self) -> bool {
-        // NOTE: This is where tombstones are taken into account.
-        self.tf != TF_TOMBSTONE
-    }
+    pub fn into_bytes(self) -> Vec<u8> {
+        use zerocopy::IntoBytes;
 
-    #[inline]
-    fn as_bytes(&self) -> &[u8] {
-        zerocopy::IntoBytes::as_bytes(self)
+        let (tag, entries) = match self {
+            MapDiffAction::Set(iter) => (None, iter),
+            MapDiffAction::Add(iter) => (Some(MAP_DIFF_TAG_ADD), iter),
+            MapDiffAction::Delete(iter) => (Some(MAP_DIFF_TAG_DELETE), iter),
+        };
+
+        let capacity = tag.as_ref().map_or(0, size_of_val) + entries.len() * size_of::<I::Item>();
+        let mut res = Vec::with_capacity(capacity);
+
+        if let Some(tag) = tag {
+            res.push(tag);
+        }
+
+        for entry in entries {
+            res.extend_from_slice(entry.as_bytes());
+        }
+
+        debug_assert_eq!(res.len(), capacity);
+
+        res
     }
 }
 
-impl TermToIidsEntry {
-    #[inline]
-    pub const fn new(iid: GenericIid, tf: u8) -> Self {
-        Self {
-            iid: iid.into_inner(),
-            tf,
+#[derive(zerocopy::KnownLayout, zerocopy::Unaligned)]
+#[derive(zerocopy::Immutable, zerocopy::FromBytes)]
+#[repr(C)]
+struct MapDiff<K, V> {
+    tag: u8,
+    entries: [MapEntry<K, V>],
+}
+
+impl<K, V> MapDiff<K, V> {
+    /// This wrapper makes it so we can store map diffs without a leading byte.
+    /// It makes it so much easier to read values from the database, as we
+    /// don’t have to ignore the first byte (cumbersome and bug-prone).
+    #[allow(clippy::type_complexity, reason = "It’s just internal piping code")]
+    fn from_bytes(source: &[u8]) -> Result<(u8, &[MapEntry<K, V>]), Box<dyn std::error::Error + '_>>
+    where
+        MapEntry<K, V>: zerocopy::FromBytes + zerocopy::Immutable,
+    {
+        use zerocopy::FromBytes as _;
+
+        if source.len().is_multiple_of(size_of::<MapEntry<K, V>>()) {
+            <[MapEntry<K, V>]>::ref_from_bytes(source)
+                .map(|entries| (MAP_DIFF_TAG_ADD, entries))
+                .map_err(Box::from)
+        } else {
+            Self::ref_from_bytes(source)
+                .map(|diff| (diff.tag, &diff.entries))
+                .map_err(Box::from)
         }
     }
+}
 
-    #[inline]
-    pub const fn iid(&self) -> GenericIid {
-        GenericIid::new(self.iid)
-    }
+#[derive(Clone, Copy)]
+#[derive(zerocopy::KnownLayout, zerocopy::Unaligned)]
+#[derive(zerocopy::Immutable, zerocopy::IntoBytes, zerocopy::FromBytes)]
+#[repr(C)]
+pub struct MapEntry<K, V> {
+    pub key: K,
+    pub value: V,
+}
 
+impl<K, V> MapEntry<K, V> {
     #[inline]
-    pub const fn tf(&self) -> u8 {
-        self.tf
+    pub const fn new(key: K, value: V) -> Self {
+        MapEntry { key, value }
     }
 }
 
-impl From<(RawIid, u8)> for TermToIidsEntry {
+impl<K, V: Mergeable> Mergeable for MapEntry<K, V> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        Mergeable::cmp(&self.value, &other.value)
+    }
+}
+
+// MARK: Term-To-IIDs
+
+pub type TermToIidsEntry = MapEntry<GenericIid, Tf>;
+
+impl Mergeable for TermFrequency {
     #[inline]
-    fn from((iid, tf): (RawIid, u8)) -> Self {
-        Self { iid, tf }
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        Ord::cmp(self, other).reverse()
     }
 }
 

@@ -65,6 +65,15 @@ macro_rules! impl_transparent_wrapper_utils {
             }
         }
     };
+
+    (AddAssign for $wrapper:ident$(<$($l1:lifetime),+>)?($(&$l2:lifetime)?$wrapped:path)) => {
+        impl$(<$($l1),+>)? std::ops::AddAssign for $wrapper$(<$($l1),+>)? {
+            #[inline(always)]
+            fn add_assign(&mut self, rhs: Self) {
+                self.0 += rhs.0
+            }
+        }
+    };
 }
 pub(crate) use impl_transparent_wrapper_utils;
 

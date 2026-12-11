@@ -12,10 +12,11 @@ use rocksdb::WriteBatch;
 use whatlang::Lang;
 
 use crate::lexer::preprocessor::Preprocessor;
+use crate::store::kv::TermToIidsEntry;
 use crate::store::kv::encoding::ToKvKeyPart;
 use crate::store::object::FragmentMetadata;
 use crate::store::rocksdb::WriteOptions;
-use crate::store::{Bucket, GenericOid, StoreItemPart, StoreTermHash, Timestamp};
+use crate::store::{Bucket, GenericOid, StoreItemPart, StoreTermHash, Tf, Timestamp};
 use crate::{Attachable as _, Context as _, fields};
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -173,18 +174,18 @@ impl<'a> super::Executor<'a> {
 
         let mut terms = Vec::with_capacity(input.tokens().len());
 
-        let mut terms_sorted: IndexMap<StoreTermHash, u8> =
+        let mut terms_sorted: IndexMap<StoreTermHash, Tf> =
             IndexMap::with_capacity(input.tokens().len());
 
         for token in input.tokens() {
             match terms_sorted.entry(token.hash()) {
                 indexmap::map::Entry::Occupied(mut entry) => {
                     let tf = entry.get_mut();
-                    *tf = tf.saturating_add(1);
+                    tf.increment(1);
                 }
                 indexmap::map::Entry::Vacant(entry) => {
                     terms.push(token.into_normalized());
-                    entry.insert_entry(1);
+                    entry.insert_entry(Tf::new(1));
                 }
             }
         }
@@ -239,18 +240,21 @@ impl<'a> super::Executor<'a> {
 
             // Link object to term
             for (term_hash, &tf) in terms_sorted.iter() {
-                kv_repo.update_term_to_iid(&mut batch, *term_hash, object_iid, tf);
+                kv_repo.add_term_to_iid(
+                    &mut batch,
+                    *term_hash,
+                    std::iter::once(TermToIidsEntry::new(object_iid, tf)),
+                );
             }
 
             // Link fragment to term
             if let Some(fragment_iid) = fragment_iid {
                 for (term_hash, &tf) in terms_sorted.iter() {
-                    kv_repo.update_term_to_fragment_iid(
+                    kv_repo.add_term_to_fragment_iid(
                         &mut batch,
                         object_iid,
                         *term_hash,
-                        fragment_iid,
-                        tf,
+                        std::iter::once(TermToIidsEntry::new(fragment_iid, tf)),
                     );
                 }
             }

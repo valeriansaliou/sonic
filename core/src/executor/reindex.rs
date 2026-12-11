@@ -26,6 +26,7 @@ use thread_local::ThreadLocal;
 use crate::Context as _;
 use crate::lexer::preprocessor::Preprocessor;
 use crate::store::fst::{FstStoreId, FstStorePool};
+use crate::store::kv::Mergeable as _;
 use crate::store::kv::encoding::ToKvKeyPart as _;
 use crate::store::kv::raw::SstWriter;
 use crate::store::kv::{IidToTermsEntry, KvStore, KvStoreId, TermToIidsEntry};
@@ -34,7 +35,7 @@ use crate::store::object::{FragmentMetadata, ObjectStore};
 use crate::store::{
     Bucket, BucketOwned, CollectionHash, FragmentCount, GenericIid, GenericOid, GenericOidOwned,
     GenericRocksDbStoreExt as _, IidIncr, ObjectCount, RawIidNative, StoreItemPart, StoreTermHash,
-    Timestamp,
+    Tf, Timestamp,
 };
 
 const NO_POISONING: &str = "Locks should never get poisoned. If they do, we should abort anyway.";
@@ -200,10 +201,10 @@ struct PerCollectionContext<'conf, 'db> {
     bucket_terms: IndexSet<Box<[u8]>>,
 
     // PERF: Reuse map across all objects to allocate less.
-    object_terms: IndexMap<StoreTermHash, (u8, Timestamp)>,
+    object_terms: IndexMap<StoreTermHash, (Tf, Timestamp)>,
 
     // PERF: Reuse map across all fragments to allocate less.
-    fragment_terms: HashMap<StoreTermHash, u8>,
+    fragment_terms: HashMap<StoreTermHash, Tf>,
 }
 
 fn index_bucket(
@@ -270,9 +271,7 @@ fn index_bucket(
     {
         // Sort entries.
         for entries in ctx.bucket_term_to_objects.values_mut() {
-            entries.sort_by(|a, b| {
-                (a.0.tf().cmp(&b.0.tf()).reverse()).then_with(|| a.1.cmp(&b.1).reverse())
-            });
+            entries.sort_by(|a, b| (a.0.cmp(&b.0)).then_with(|| a.1.cmp(&b.1).reverse()));
         }
 
         // Sort terms.
@@ -341,8 +340,8 @@ fn index_object(
     object_store: &ObjectStore,
     bucket_term_to_objects: &mut IndexMap<StoreTermHash, Vec<(TermToIidsEntry, Timestamp)>>,
     bucket_terms: &mut IndexSet<Box<[u8]>>,
-    object_terms: &mut IndexMap<StoreTermHash, (u8, Timestamp)>,
-    fragment_terms: &mut HashMap<StoreTermHash, u8>,
+    object_terms: &mut IndexMap<StoreTermHash, (Tf, Timestamp)>,
+    fragment_terms: &mut HashMap<StoreTermHash, Tf>,
 ) -> Result<(), crate::Error> {
     assert!(object_terms.is_empty());
 
@@ -473,9 +472,7 @@ fn index_object(
         {
             // Sort entries.
             for entries in term_to_fragment_iids.values_mut() {
-                entries.sort_by(|a, b| {
-                    (a.0.tf().cmp(&b.0.tf()).reverse()).then_with(|| a.1.cmp(&b.1).reverse())
-                });
+                entries.sort_by(|a, b| (a.0.cmp(&b.0)).then_with(|| a.1.cmp(&b.1).reverse()));
             }
 
             // Sort terms.
@@ -521,7 +518,7 @@ fn index_object(
 fn merge_bucket_terms(
     bucket_term_to_objects: &mut IndexMap<StoreTermHash, Vec<(TermToIidsEntry, Timestamp)>>,
     object_iid: GenericIid,
-    object_terms: &mut IndexMap<StoreTermHash, (u8, Timestamp)>,
+    object_terms: &mut IndexMap<StoreTermHash, (Tf, Timestamp)>,
 ) {
     use indexmap::map::Entry;
 
@@ -553,8 +550,8 @@ fn index_fragment(
     sst_writer: &mut SstWriter,
     object_store: &ObjectStore,
     bucket_terms: &mut IndexSet<Box<[u8]>>,
-    object_terms: &mut IndexMap<StoreTermHash, (u8, Timestamp)>,
-    fragment_terms: &mut HashMap<StoreTermHash, u8>,
+    object_terms: &mut IndexMap<StoreTermHash, (Tf, Timestamp)>,
+    fragment_terms: &mut HashMap<StoreTermHash, Tf>,
     term_to_fragment_iids: &mut IndexMap<StoreTermHash, Vec<(TermToIidsEntry, Timestamp)>>,
     read_opts: &rocksdb::ReadOptions,
 ) -> Result<(), crate::Error> {
@@ -606,9 +603,9 @@ fn index_fragment(
 }
 
 fn merge_object_terms(
-    object_terms: &mut IndexMap<StoreTermHash, (u8, Timestamp)>,
+    object_terms: &mut IndexMap<StoreTermHash, (Tf, Timestamp)>,
     term_hash: StoreTermHash,
-    tf: u8,
+    tf: Tf,
     timestamp: Timestamp,
 ) {
     use indexmap::map::Entry;
@@ -616,7 +613,7 @@ fn merge_object_terms(
     match object_terms.entry(term_hash) {
         Entry::Occupied(mut entry) => {
             let (total_tf, max_timestamp) = entry.get_mut();
-            *total_tf = total_tf.saturating_add(tf);
+            total_tf.increment(*tf);
             *max_timestamp = (*max_timestamp).max(timestamp);
         }
         Entry::Vacant(entry) => {
@@ -630,7 +627,7 @@ fn process_fragment(
     metadata: &FragmentMetadata,
     preprocessor: &Preprocessor,
     bucket_terms: &mut IndexSet<Box<[u8]>>,
-    fragment_terms: &mut HashMap<StoreTermHash, u8>,
+    fragment_terms: &mut HashMap<StoreTermHash, Tf>,
 ) {
     assert!(fragment_terms.is_empty());
 
@@ -643,12 +640,12 @@ fn process_fragment(
         match fragment_terms.entry(token.hash()) {
             Entry::Occupied(mut entry) => {
                 let tf = entry.get_mut();
-                *tf = tf.saturating_add(1);
+                tf.increment(1);
             }
             Entry::Vacant(entry) => {
                 bucket_terms.insert(Box::from(token.as_original().as_bytes()));
 
-                entry.insert(1);
+                entry.insert(Tf::new(1));
             }
         }
     }

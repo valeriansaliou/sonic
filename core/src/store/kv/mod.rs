@@ -29,7 +29,6 @@ use crate::Context as _;
 use crate::config::KvStoreConfig;
 use crate::store::generic::*;
 use crate::store::kv::keys::ToKvStoreKey as _;
-use crate::store::kv::merge::TF_TOMBSTONE;
 pub use crate::store::rocksdb::pool::{GenericKvStorePool, KvStoreId};
 use crate::store::rocksdb::{
     CF_CREATED_ON_OPEN, DEFAULT_CF_NAME, GenericRocksDbStore, GenericRocksDbStorePub,
@@ -40,7 +39,10 @@ use crate::util::{impl_transparent_wrapper_utils, usize_to_u64};
 
 use self::encoding::*;
 use self::keys::TypedKvStoreKey;
-pub use self::merge::{AVERAGE_MERGE_RATIO, IidToTermsEntry, TermToIidsEntry};
+pub(crate) use self::merge::Mergeable;
+pub use self::merge::{
+    AVERAGE_MERGE_RATIO, IidToTermsEntry, MapDiffAction, MapEntry, TermToIidsEntry,
+};
 
 /// A column family whose data is never compressed. It’s used to avoid wasting
 /// compute trying to compress IID-To-Terms for example, whose values consist
@@ -742,12 +744,11 @@ impl<'db> KvRepositoryReadWrite<'db> {
         }
     }
 
-    pub fn update_term_to_iid(
+    pub fn add_term_to_iid(
         &self,
         batch: &mut WriteBatch,
         term_hash: StoreTermHash,
-        iid: GenericIid,
-        tf_delta: u8,
+        entries: impl ExactSizeIterator<Item = TermToIidsEntry>,
     ) {
         let store_key = keys::TermToObjects {
             bucket: self.bucket,
@@ -757,7 +758,26 @@ impl<'db> KvRepositoryReadWrite<'db> {
         self.merge(
             None,
             &store_key,
-            &TermToIidsEntry::new(iid, tf_delta),
+            MapDiffAction::add(entries).into_bytes().as_slice(),
+            batch,
+        );
+    }
+
+    pub fn delete_term_to_iid(
+        &self,
+        batch: &mut WriteBatch,
+        term_hash: StoreTermHash,
+        entries: impl ExactSizeIterator<Item = TermToIidsEntry>,
+    ) {
+        let store_key = keys::TermToObjects {
+            bucket: self.bucket,
+            term_hash,
+        };
+
+        self.merge(
+            None,
+            &store_key,
+            MapDiffAction::delete(entries).into_bytes().as_slice(),
             batch,
         );
     }
@@ -976,13 +996,12 @@ impl<'db> KvRepositoryReadWrite<'db> {
     }
 
     #[inline]
-    pub fn update_term_to_fragment_iid(
+    pub fn add_term_to_fragment_iid(
         &self,
         batch: &mut WriteBatch,
         object_iid: GenericIid,
         term_hash: StoreTermHash,
-        iid: GenericIid,
-        tf_delta: u8,
+        entries: impl ExactSizeIterator<Item = TermToIidsEntry>,
     ) {
         let store_key = keys::TermToFragments {
             bucket: self.bucket,
@@ -993,7 +1012,29 @@ impl<'db> KvRepositoryReadWrite<'db> {
         self.merge(
             None,
             &store_key,
-            &TermToIidsEntry::new(iid, tf_delta),
+            MapDiffAction::add(entries).into_bytes().as_slice(),
+            batch,
+        );
+    }
+
+    #[inline]
+    pub fn delete_term_to_fragment_iid(
+        &self,
+        batch: &mut WriteBatch,
+        object_iid: GenericIid,
+        term_hash: StoreTermHash,
+        entries: impl ExactSizeIterator<Item = TermToIidsEntry>,
+    ) {
+        let store_key = keys::TermToFragments {
+            bucket: self.bucket,
+            object_iid,
+            term_hash,
+        };
+
+        self.merge(
+            None,
+            &store_key,
+            MapDiffAction::delete(entries).into_bytes().as_slice(),
             batch,
         );
     }
@@ -1082,7 +1123,11 @@ impl<'db> KvRepositoryReadWrite<'db> {
 
         // Delete IID from each associated term
         for term_hash in object_terms {
-            self.update_term_to_iid(batch, term_hash, iid, TF_TOMBSTONE);
+            self.delete_term_to_iid(
+                batch,
+                term_hash,
+                std::iter::once(TermToIidsEntry::new(iid, Tf::new(0))),
+            );
 
             count = count.checked_add(1).unwrap();
         }
@@ -1119,12 +1164,11 @@ impl<'db> KvRepositoryReadWrite<'db> {
         //   Term-To-Fragment-IID entries. If the fragment didn’t contain a
         //   term, the merge operator will just ignore it so we’re good.
         for term_hash in object_terms {
-            self.update_term_to_fragment_iid(
+            self.delete_term_to_fragment_iid(
                 batch,
                 object_iid,
                 term_hash,
-                fragment_iid,
-                TF_TOMBSTONE,
+                std::iter::once(TermToIidsEntry::new(fragment_iid, Tf::new(0))),
             );
 
             deleted_terms_count = deleted_terms_count.checked_add(1).unwrap();
@@ -1212,7 +1256,11 @@ mod tests {
         );
         assert!({
             let mut batch = WriteBatch::default();
-            action.update_term_to_iid(&mut batch, 1.into(), 2.into(), 3);
+            action.add_term_to_iid(
+                &mut batch,
+                1.into(),
+                std::iter::once(TermToIidsEntry::new(2.into(), 3.into())),
+            );
             action.write(batch).is_ok()
         });
 
