@@ -139,9 +139,8 @@ impl<'conf, 'db> SstWriter<'conf, 'db> {
                 &mut sst_per_iid_cf_incompressible_paths,
             ),
         ] {
-            if sst.file_size() > 0 {
-                sst.finish().unwrap();
-            } else {
+            sst.finish().unwrap();
+            if sst.file_size() == 0 {
                 // TODO: Refactor SST writers and paths into a struct that also holds the
                 //   last uncommitted path so we don’t have to do this error-prone pop.
                 if let Some(path) = paths.pop() {
