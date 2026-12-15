@@ -13,10 +13,12 @@ pub mod spawn_guard;
 
 #[macro_export]
 macro_rules! timed {
-    ($code:block) => {{
+    ($($block_lt:lifetime:)? {$($code:tt)+}) => {{
         let start = std::time::Instant::now();
 
-        let res = $code;
+        let res = $($block_lt:)? {
+            $($code)+
+        };
 
         let elapsed = start.elapsed();
 

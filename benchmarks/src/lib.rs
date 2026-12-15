@@ -50,7 +50,7 @@ pub struct RunContext {
     pub multiplexer: Arc<SonicMultiplexer>,
     sonic: Option<std::process::Child>,
     xctrace: Option<(std::process::Child, std::path::PathBuf)>,
-    data_path: Option<PathBuf>,
+    pub data_path: Option<PathBuf>,
     cleanup_on_drop: bool,
 }
 
@@ -71,6 +71,16 @@ impl RunContext {
             cleanup_on_drop,
         }
     }
+}
+
+pub fn new_data_path(base: impl AsRef<Path>, test_id: u16) -> PathBuf {
+    let path = base.as_ref().join(test_id.to_string());
+
+    if !path.exists() {
+        std::fs::create_dir_all(&path).unwrap();
+    }
+
+    path
 }
 
 pub fn new_empty_data_path(base: impl AsRef<Path>, test_id: u16) -> PathBuf {

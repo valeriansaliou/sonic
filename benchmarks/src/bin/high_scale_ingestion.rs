@@ -13,7 +13,7 @@ use sonic_benchmarks::huggingface::load::iter_shard;
 use sonic_benchmarks::huggingface::wikipedia::WikipediaArticle;
 use sonic_benchmarks::util::client_helpers::trigger_compact;
 use sonic_benchmarks::util::logging::HumanBytes;
-use sonic_benchmarks::{prelude::*, timed};
+use sonic_benchmarks::{new_data_path, prelude::*, timed};
 use sonic_client::ingest::PipelineSize;
 
 const COLLECTION: &str = "bench";
@@ -93,8 +93,18 @@ fn main() {
 
     let mut ctx = RunContext::new(*AUTO_CLEANUP);
 
+    let data_path = new_data_path(BENCH_DATA_PATH, ctx.id);
+    // NOTE: We must check before starting Sonic as opening RocksDB connections
+    //   creates some files.
+    let already_ingested =
+        std::fs::read_dir(&data_path).is_ok_and(|mut entries| entries.next().is_some());
+
     ctx.run_name = Some(format!("[bench={bench_conf_name}]"));
-    ctx.start_sonic(None, SONIC_BENCH_PASSWORD.to_owned(), |command| command);
+    ctx.start_sonic(
+        Some(&data_path),
+        SONIC_BENCH_PASSWORD.to_owned(),
+        |command| command,
+    );
     ctx.wait_until_ready();
 
     let multiplexer = SonicMultiplexer::new().unwrap();
@@ -142,7 +152,11 @@ fn main() {
         .unwrap_or_else(|| PipelineSize::Commands(*PIPELINE_SIZE_CMDS));
 
     // Ingest corpus.
-    let ((), ingest_duration) = timed!({
+    let ((), ingest_duration) = timed!('ingest: {
+        if already_ingested {
+            break 'ingest;
+        };
+
         let mut ingest =
             SonicChannelIngestBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &multiplexer)
                 .unwrap();
