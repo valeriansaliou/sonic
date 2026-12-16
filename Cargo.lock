@@ -3055,6 +3055,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sonic-tools"
+version = "0.0.0"
+dependencies = [
+ "sonic-core",
+ "sonic-server",
+]
+
+[[package]]
 name = "sonic_client"
 version = "0.6.0"
 dependencies = [

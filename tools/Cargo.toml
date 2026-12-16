@@ -1,0 +1,28 @@
+[package]
+name = "sonic-tools"
+version = "0.0.0"
+description = "Tools for analyzing Sonic indexes."
+readme = "../README.md"
+license = { workspace = true }
+edition = { workspace = true }
+rust-version = { workspace = true }
+homepage = { workspace = true }
+repository = { workspace = true }
+keywords = []
+categories = []
+authors = { workspace = true }
+publish = false
+autolib = false
+autobins = true
+autoexamples = false
+autotests = false
+autobenches = false
+
+[dependencies]
+sonic-core = { version = "=0.4.2", path = "../core" }
+sonic-server = { version = "=1.10.2", path = "../server", features = ["experimental-api"] }
+
+[lib]
+name = "sonic_tools"
+path = "src/lib.rs"
+doc = false

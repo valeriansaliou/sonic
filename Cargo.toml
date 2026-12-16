@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "server", "client", "benchmarks"]
+members = ["core", "server", "client", "benchmarks", "tools"]
 
 [workspace.package]
 license = "MPL-2.0"
