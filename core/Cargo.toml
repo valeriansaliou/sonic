@@ -48,17 +48,18 @@ zerocopy = { version = "=0.8.63", default-features = false, features = ["derive"
 crossbeam-utils = { version = "0.8", default-features = false, features = ["std"] }
 rayon = { version = "1", default-features = false }
 thread_local = { version = "1", default-features = false }
+config = { optional = true, version = "0.15", default-features = false, features = ["toml"] }
 
 [dev-dependencies]
-config = { version = "0.15", default-features = false, features = ["toml"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt"] }
 
 [features]
-default = ["stemming", "tokenizer-chinese", "time"]
+default = ["stemming", "tokenizer-chinese", "time", "config-parsing"]
 allocator-jemalloc = ["rocksdb/jemalloc"]
 stemming = ["dep:snowball"]
 tokenizer-chinese = ["jieba-rs"]
 tokenizer-japanese = ["lindera-core", "lindera-dictionary", "lindera-tokenizer"]
 short-iids = []
+config-parsing = ["dep:config"]
 time = ["dep:time"]
 benchmark = []

@@ -27,58 +27,6 @@ pub fn defaults_toml() -> &'static str {
     [channel]
     inet = "[::1]:1491"
     tcp_timeout = 300
-
-    [normalization]
-    unicode_normalization = "nfkc"
-    diacritic_folding_enabled = false
-    stemming_enabled = false
-
-    [tokenization]
-    detect_special_patterns = true
-
-    [stopwords]
-    deny = []
-
-    [search]
-    query_limit_default = 10
-    query_limit_maximum = 100
-    query_alternates_try = 4
-    query_retain_word_objects = 1000
-    query_minimum_term_idf_default = 0.1
-    query_minimum_term_idf_minimum_object_count = 100
-    suggest_limit_default = 5
-    suggest_limit_maximum = 20
-    list_limit_default = 100
-    list_limit_maximum = 500
-    typo_factor_word_lengths = [4, 7, 10]
-
-    [store.kv]
-    path = "./data/store/kv/"
-    pool.inactive_after = 1800
-    database.flush_after = 900
-    database.compression_type = "zstd"
-    database.parallelism = 2
-    # database.write_buffer_size = 16384 # Default handled via serde
-    database.write_ahead_log = true
-
-    [store.fst]
-    path = "./data/store/fst/"
-    pool.inactive_after = 300
-    graph.consolidate_after = 180
-
-    [store.object]
-    path = "./data/store/corpus/"
-    pool.inactive_after = 1800
-    database.flush_after = 900
-    database.compression_type = "zstd"
-    database.parallelism = 2
-    # database.write_buffer_size = 16384 # Default handled via serde
-    database.write_ahead_log = true
-    database.enable_blob_files = true
-    database.min_blob_size = 4096 # 4KiB
-    database.blob_file_size = 134_217_728 # 128MiB
-    database.enable_blob_gc = true
-    database.blob_compression_type = "zstd"
     "#
 }
 
@@ -87,6 +35,10 @@ impl Config {
         // Read configuration.
         let raw_config: config::Config = config::Config::builder()
             // Start from defaults.
+            .add_source(config::File::from_str(
+                sonic::config::defaults_toml(),
+                config::FileFormat::Toml,
+            ))
             .add_source(config::File::from_str(
                 defaults_toml(),
                 config::FileFormat::Toml,

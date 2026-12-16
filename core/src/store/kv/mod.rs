@@ -1309,7 +1309,7 @@ mod tests {
         Arc::new(
             config::Config::builder()
                 .add_source(config::File::from_str(
-                    crate::config::tests::defaults_toml(),
+                    crate::config::defaults_toml(),
                     config::FileFormat::Toml,
                 ))
                 .build()

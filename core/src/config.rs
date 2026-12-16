@@ -18,6 +18,9 @@ use serde::Deserialize;
 
 use crate::util::serde::env_var;
 
+#[cfg(feature = "config-parsing")]
+pub use self::parsing::{defaults_toml, read, read_opt};
+
 #[derive(Debug, Deserialize)]
 pub struct Config {
     pub normalization: NormalizationConfig,
@@ -430,17 +433,63 @@ pub struct FstStoreGraphConfig {
     pub max_words: Option<usize>,
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
-    pub(crate) fn defaults_toml() -> &'static str {
-        r#"
-        [channel]
-        inet = "[::1]:1491"
-        tcp_timeout = 300
+#[cfg(feature = "config-parsing")]
+mod parsing {
+    impl super::Config {
+        pub fn parse(source: impl ::config::Source + Send + Sync + 'static) -> Self {
+            // Read configuration.
+            let raw_config: config::Config = config::Config::builder()
+                // Start from defaults.
+                .add_source(config::File::from_str(
+                    defaults_toml(),
+                    config::FileFormat::Toml,
+                ))
+                // Merge static configuration (from file).
+                .add_source(source)
+                .build()
+                .expect("error reading config");
 
+            // Parse configuration.
+            let config = raw_config
+                .try_deserialize::<Self>()
+                .expect("syntax error in config");
+
+            // Validate configuration.
+            config.validate();
+
+            config
+        }
+    }
+
+    pub fn read(path: impl AsRef<std::path::Path>) -> super::Config {
+        let path = path.as_ref();
+
+        // Abort if the user specified a config path that does not exist.
+        if !path.exists() {
+            panic!("Cannot find config file at {path:?}");
+        }
+
+        let path = std::path::absolute(path).unwrap();
+        tracing::debug!("Reading config file: {path:?}");
+
+        super::Config::parse(config::File::from(path).format(config::FileFormat::Toml))
+    }
+
+    pub fn read_opt(path: Option<impl AsRef<std::path::Path>>) -> super::Config {
+        path.map_or_else(super::Config::default, read)
+    }
+
+    impl Default for super::Config {
+        fn default() -> Self {
+            super::Config::parse(config::File::from_str("", config::FileFormat::Toml))
+        }
+    }
+
+    pub fn defaults_toml() -> &'static str {
+        r#"
         [normalization]
         unicode_normalization = "nfkc"
-        diacritic_folding_enabled = true
+        diacritic_folding_enabled = false
         stemming_enabled = false
 
         [tokenization]
@@ -468,6 +517,7 @@ pub(crate) mod tests {
         database.flush_after = 900
         database.compression_type = "zstd"
         database.parallelism = 2
+        # database.write_buffer_size = 16384 # Default handled via serde
         database.write_ahead_log = true
 
         [store.fst]
@@ -481,7 +531,13 @@ pub(crate) mod tests {
         database.flush_after = 900
         database.compression_type = "zstd"
         database.parallelism = 2
+        # database.write_buffer_size = 16384 # Default handled via serde
         database.write_ahead_log = true
+        database.enable_blob_files = true
+        database.min_blob_size = 4096 # 4KiB
+        database.blob_file_size = 134_217_728 # 128MiB
+        database.enable_blob_gc = true
+        database.blob_compression_type = "zstd"
         "#
     }
 }
