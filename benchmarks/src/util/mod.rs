@@ -5,6 +5,7 @@
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
 pub mod client_helpers;
+pub mod formatting;
 pub mod itertools;
 pub mod logging;
 pub mod path_guard;

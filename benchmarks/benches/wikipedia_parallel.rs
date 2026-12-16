@@ -17,7 +17,6 @@ use sonic_benchmarks::huggingface::download::download_shards;
 use sonic_benchmarks::huggingface::load::iter_shard;
 use sonic_benchmarks::huggingface::wikipedia::WikipediaArticle;
 use sonic_benchmarks::prelude::*;
-use sonic_benchmarks::util::logging::{CompactThousands, HumanBytes};
 
 use crate::parallelism_common::*;
 

@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 pub mod client_helpers;
+mod formatting;
 pub mod logging;
 mod path_guard;
 pub mod random;

@@ -12,7 +12,6 @@ use sonic_benchmarks::huggingface::download::download_shards;
 use sonic_benchmarks::huggingface::load::iter_shard;
 use sonic_benchmarks::huggingface::wikipedia::WikipediaArticle;
 use sonic_benchmarks::util::client_helpers::trigger_compact;
-use sonic_benchmarks::util::logging::HumanBytes;
 use sonic_benchmarks::{new_data_path, prelude::*, timed};
 use sonic_client::ingest::PipelineSize;
 

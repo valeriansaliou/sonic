@@ -31,7 +31,6 @@ use sonic_client::{SonicMultiplexer, make_command};
 use sonic_benchmarks::prelude::*;
 use sonic_benchmarks::util::client_helpers::trigger_compact;
 use sonic_benchmarks::util::client_helpers::trigger_flush;
-use sonic_benchmarks::util::logging::HumanBytes;
 use sonic_benchmarks::util::logging::SERVER_LOG_LEVEL;
 use sonic_benchmarks::util::random::{SplitMix64, build_dictionary};
 

@@ -34,6 +34,7 @@ pub mod prelude {
     pub use sonic_client::search::SonicChannelSearchBlocking;
 
     pub use crate::globals::*;
+    pub use crate::util::formatting::*;
     pub use crate::util::itertools::Join as _;
     pub use crate::util::logging::{LoggingOptions, init_logging};
     pub use crate::util::random;
