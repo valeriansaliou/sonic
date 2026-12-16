@@ -6,12 +6,12 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::Context as _;
 use crate::config::KvStoreConfig;
 use crate::store::kv::{INCOMPRESSIBLE_CF_NAME, IidToTermsEntry, KvStore, TermToIidsEntry, keys};
 use crate::store::{
     Bucket, FragmentCount, GenericIid, GenericOid, IidIncr, ObjectCount, StoreTermHash,
 };
-use crate::{Context as _, Leveled};
 
 pub(crate) struct SstWriter<'conf, 'db> {
     kv_store_path: &'conf Path,
@@ -139,9 +139,12 @@ impl<'conf, 'db> SstWriter<'conf, 'db> {
                 &mut sst_per_iid_cf_incompressible_paths,
             ),
         ] {
-            sst.finish()
-                .as_warn()
-                .unwrap_or_else(|error| crate::log!(error));
+            match sst.finish() {
+                Ok(()) => {}
+                Err(error) if error.to_string().contains("file with no entries") => {}
+                Err(error) => crate::log!(crate::Error::from(error)),
+            }
+
             if sst.file_size() == 0 {
                 // TODO: Refactor SST writers and paths into a struct that also holds the
                 //   last uncommitted path so we don’t have to do this error-prone pop.
