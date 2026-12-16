@@ -54,7 +54,7 @@ pub const INCOMPRESSIBLE_CF_NAME: &str = "incompressible";
 // TODO: Find a more appropriate value, this one was chosen for no particular reason.
 const IID_INCR_PER_OBJECT_CACHE_SIZE: NonZeroUsize = NonZeroUsize::new(1_000).unwrap();
 
-const CF_NAMES: &[&str] = &[DEFAULT_CF_NAME, INCOMPRESSIBLE_CF_NAME];
+pub const CF_NAMES: &[&str] = &[DEFAULT_CF_NAME, INCOMPRESSIBLE_CF_NAME];
 
 pub type KvStorePool = GenericKvStorePool<KvStore>;
 

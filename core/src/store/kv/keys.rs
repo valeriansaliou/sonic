@@ -282,7 +282,7 @@ macro_rules! declare_store_keys {
 
     (@keys_enum [$(($($case_path:ident)::+ > $case:ident))+] [$($path:ident)::+; ]) => {
         /// An enum containing all known key variants.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         #[repr(u8)]
         pub enum KeyVariant {
             $($case = $($case_path::)+DISCRIMINATOR,)+
@@ -451,7 +451,7 @@ impl<'db> std::fmt::Debug for IidToTermsIter<'db> {
     }
 }
 
-pub(super) fn prefix_range(bucket: &Bucket) -> std::ops::Range<Vec<u8>> {
+pub fn prefix_range(bucket: &Bucket) -> std::ops::Range<Vec<u8>> {
     let start = bucket::encode(*bucket);
 
     let mut end = Vec::clone(&start);

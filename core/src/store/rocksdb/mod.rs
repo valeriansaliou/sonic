@@ -17,6 +17,7 @@ use crate::Leveled;
 use crate::config::RocksDbDatabaseConfig;
 use crate::store::Bucket;
 use crate::store::generic::GenericStore;
+use crate::store::kv::CF_NAMES;
 use crate::{AttachResult as _, Context as _};
 
 pub(crate) use self::util::Direction;
@@ -170,16 +171,20 @@ pub(super) trait GenericRocksDbStore: GenericStore + GenericRocksDbStorePub {
     }
 }
 
-pub(crate) trait GenericRocksDbStoreExt {
+pub trait GenericRocksDbStoreExt {
     fn flush(&self) -> Result<(), crate::Error>;
 
     fn compact_range(&self, start: Option<&[u8]>, end: Option<&[u8]>) -> Result<(), crate::Error>;
 
-    #[allow(dead_code, reason = "Helpful to have around during debugging")]
     fn dump_levels(&self);
 
-    #[allow(dead_code, reason = "Helpful to have around during debugging")]
     fn approximate_size(&self) -> u64;
+
+    fn keys(
+        &self,
+        cf: &str,
+        range: impl rocksdb::IterateBounds,
+    ) -> Option<rocksdb::DBRawIterator<'_>>;
 }
 
 impl<Store: GenericRocksDbStore> GenericRocksDbStoreExt for Store {
@@ -207,17 +212,34 @@ impl<Store: GenericRocksDbStore> GenericRocksDbStoreExt for Store {
 
         let db = self.database();
 
-        // Per-level file counts and sizes
-        if let Ok(Some(stats)) = db.property_value("rocksdb.levelstats") {
-            println!("{stats}");
+        for &cf in CF_NAMES {
+            let Some(cf_handle) = db.cf_handle(cf) else {
+                continue;
+            };
+
+            println!("cf: {cf}");
+
+            // Per-level file counts and sizes
+            if let Ok(Some(stats)) = db.property_value_cf(cf_handle, "rocksdb.levelstats") {
+                let stats = stats.replace("\n", "\n  ");
+                println!("  {stats}");
+            }
+
+            // Full stats, including compaction stats
+            if let Ok(Some(stats)) = db.property_value_cf(cf_handle, "rocksdb.stats") {
+                let stats = stats.replace("\n", "\n  ");
+                println!("  {stats}");
+            }
         }
-        // Full stats, including compaction stats
-        if let Ok(Some(stats)) = db.property_value("rocksdb.stats") {
-            println!("{stats}");
-        }
+
+        println!("global:");
+
         // Per-file level / size / key range
         for f in db.live_files().unwrap() {
-            println!("L{} {} {} bytes", f.level, f.name, f.size);
+            println!(
+                "  L{} {} {} B (cf: {})",
+                f.level, f.name, f.size, f.column_family_name
+            );
         }
     }
 
@@ -231,6 +253,26 @@ impl<Store: GenericRocksDbStore> GenericRocksDbStoreExt for Store {
             .get_approximate_sizes(&[rocksdb::Range::new(start_key, end_key)])
             .into_iter()
             .sum()
+    }
+
+    fn keys(
+        &self,
+        cf: &str,
+        range: impl rocksdb::IterateBounds,
+    ) -> Option<rocksdb::DBRawIterator<'_>> {
+        let mut readopts = rocksdb::ReadOptions::default();
+        readopts.fill_cache(false);
+        // Required: arbitrary seeks must not be affected by any
+        // configured prefix extractor / prefix bloom filters.
+        readopts.set_total_order_seek(true);
+
+        readopts.set_iterate_range(range);
+
+        let db = self.database();
+
+        let cf_handle = db.cf_handle(cf)?;
+
+        Some(db.raw_iterator_cf_opt(cf_handle, readopts))
     }
 }
 
