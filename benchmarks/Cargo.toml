@@ -25,9 +25,9 @@ crossbeam-channel = { version = "=0.5.17", default-features = false }
 indexmap = { version = "=2.14.2", default-features = false, features = ["std"] }
 serde = { version = "=1.0.229", default-features = false, features = ["derive", "rc"] }
 serde_json = { version = "=1.0.151", default-features = false, features = ["std"] }
-sonic-core = { version = "=0.4.2", path = "../core" }
-sonic-server = { version = "=1.10.2", path = "../server", features = ["experimental-api"] }
-sonic_client = { version = "=0.6.0", path = "../client", features = ["sync", "tracing", "raw-api", "experimental-api"] }
+sonic-core = { workspace = true }
+sonic-server = { workspace = true, features = ["experimental-api"] }
+sonic_client = { workspace = true, features = ["sync", "tracing", "raw-api", "experimental-api"] }
 tracing = { version = "=0.1.44", default-features = false }
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["std", "fmt", "ansi", "env-filter"] }
 

@@ -50,3 +50,8 @@ debug-assertions = false
 overflow-checks = false
 lto = "off"
 panic = "abort"
+
+[workspace.dependencies]
+sonic-core = { version = "=0.4.2", path = "./core" }
+sonic-server = { version = "=1.10.2", path = "./server" }
+sonic_client = { version = "=0.6.0", path = "./client" }

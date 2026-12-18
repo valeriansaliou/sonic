@@ -30,14 +30,12 @@ done
 
 : ${REPOSITORY_ROOT:="${SCRIPTS_ROOT:?}"/..}
 README_FILE="${REPOSITORY_ROOT:?}"/README.md
+WORKSPACE_CARGO_TOML_FILE="${REPOSITORY_ROOT:?}"/Cargo.toml
 CARGO_LOCK_FILE="${REPOSITORY_ROOT:?}"/Cargo.lock
 DEBIAN_RULES_FILE="${REPOSITORY_ROOT:?}"/packaging/debian/rules
 SERVER_DIR="${REPOSITORY_ROOT:?}"/server
 CORE_DIR="${REPOSITORY_ROOT:?}"/core
 CLIENT_DIR="${REPOSITORY_ROOT:?}"/client
-BENCHMARKS_DIR="${REPOSITORY_ROOT:?}"/benchmarks
-
-BENCHMARKS_CARGO_TOML_FILE="${BENCHMARKS_DIR:?}"/Cargo.toml
 
 # NOTE: We could use `cargo metadata` here, but it would require `jq` to parse
 #   so this is a good enough no-dependency equivalent.
@@ -141,7 +139,6 @@ case "$1" in
     VERSION="${CORE_VERSION:?}"
     CHANGELOG_FILE="${CORE_DIR:?}"/CHANGELOG.md
     CARGO_TOML_FILE="${CORE_DIR:?}"/Cargo.toml
-    SERVER_CARGO_TOML_FILE="${SERVER_DIR:?}"/Cargo.toml
 
     to_tag() {
       local version="${1:?"Must pass a version number"}"
@@ -153,7 +150,6 @@ case "$1" in
     VERSION="${CLIENT_VERSION:?}"
     CHANGELOG_FILE="${CLIENT_DIR:?}"/CHANGELOG.md
     CARGO_TOML_FILE="${CLIENT_DIR:?}"/Cargo.toml
-    SERVER_CARGO_TOML_FILE="${SERVER_DIR:?}"/Cargo.toml
 
     to_tag() {
       local version="${1:?"Must pass a version number"}"
@@ -279,17 +275,11 @@ update_all_versions() {
   replace_version '^(version = \")[^\"]+(\")' "${CARGO_TOML_FILE:?}"
 
   if [ "${RELEASING:?}" == 'sonic-core' ]; then
-    log_info "Changing core version number in '${SERVER_CARGO_TOML_FILE#"${REPOSITORY_ROOT:?}/"}'…"
-    replace_version '^(sonic-core = \{ version = \"=)[^\"]+(\")' "${SERVER_CARGO_TOML_FILE:?}"
-
-    log_info "Changing core version number in '${BENCHMARKS_CARGO_TOML_FILE#"${REPOSITORY_ROOT:?}/"}'…"
-    replace_version '^(sonic-core = \{ version = \"=)[^\"]+(\")' "${BENCHMARKS_CARGO_TOML_FILE:?}"
+    log_info "Changing core version number in '${WORKSPACE_CARGO_TOML_FILE#"${REPOSITORY_ROOT:?}/"}'…"
+    replace_version '^(sonic-core = \{ version = \"=)[^\"]+(\")' "${WORKSPACE_CARGO_TOML_FILE:?}"
   elif [ "${RELEASING:?}" == 'sonic_client' ]; then
-    log_info "Changing client version number in '${SERVER_CARGO_TOML_FILE#"${REPOSITORY_ROOT:?}/"}'…"
-    replace_version '^(sonic_client = \{ version = \"=)[^\"]+(\")' "${SERVER_CARGO_TOML_FILE:?}"
-
-    log_info "Changing client version number in '${BENCHMARKS_CARGO_TOML_FILE#"${REPOSITORY_ROOT:?}/"}'…"
-    replace_version '^(sonic_client = \{ version = \"=)[^\"]+(\")' "${BENCHMARKS_CARGO_TOML_FILE:?}"
+    log_info "Changing client version number in '${WORKSPACE_CARGO_TOML_FILE#"${REPOSITORY_ROOT:?}/"}'…"
+    replace_version '^(sonic_client = \{ version = \"=)[^\"]+(\")' "${WORKSPACE_CARGO_TOML_FILE:?}"
   elif [ "${RELEASING:?}" == 'sonic-server' ]; then
     log_info "Changing version number in '$(basename "${README_FILE:?}")'…"
     replace_version '^(.*valeriansaliou/sonic:v).+$' "${README_FILE:?}"
@@ -297,8 +287,8 @@ update_all_versions() {
     log_info "Changing version number in '$(basename "${DEBIAN_RULES_FILE:?}")'…"
     replace_version '^(VERSION = ).+$' "${DEBIAN_RULES_FILE:?}"
 
-    log_info "Changing version number in '${BENCHMARKS_CARGO_TOML_FILE#"${REPOSITORY_ROOT:?}/"}'…"
-    replace_version '^(sonic-server = \{ version = \"=)[^\"]+(\")' "${BENCHMARKS_CARGO_TOML_FILE:?}"
+    log_info "Changing version number in '${WORKSPACE_CARGO_TOML_FILE#"${REPOSITORY_ROOT:?}/"}'…"
+    replace_version '^(sonic-server = \{ version = \"=)[^\"]+(\")' "${WORKSPACE_CARGO_TOML_FILE:?}"
 
     log_info "Copying packaged config for compatibility tests…"
     cp "${REPOSITORY_ROOT:?}"/config.cfg "${SERVER_DIR:?}"/tests/packaged-configs/"$(to_tag "${NEW_VERSION:?}")"

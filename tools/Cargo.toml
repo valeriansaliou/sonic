@@ -19,8 +19,8 @@ autotests = false
 autobenches = false
 
 [dependencies]
-sonic-core = { version = "=0.4.2", path = "../core" }
-sonic-server = { version = "=1.10.2", path = "../server", features = ["experimental-api"] }
+sonic-core = { workspace = true }
+sonic-server = { workspace = true, features = ["experimental-api"] }
 
 [lib]
 name = "sonic_tools"
