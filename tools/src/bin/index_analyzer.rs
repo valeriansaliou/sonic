@@ -4,7 +4,7 @@
 // Copyright: 2026, Rémi Bardon <remi@remibardon.name>
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -47,6 +47,8 @@ struct Context {
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
 
+    let mut commands = HashSet::new();
+
     let mut data_path = None;
     let mut corpus_path = None;
     let mut index_path = None;
@@ -55,7 +57,16 @@ fn main() -> ExitCode {
     let mut collection = None;
     let mut bucket = None;
 
+    let mut parsing_commands = true;
+
     while let Some(arg) = args.next() {
+        if parsing_commands && !arg.starts_with("-") {
+            commands.insert(String::clone(&arg));
+            continue;
+        }
+
+        parsing_commands = false;
+
         match arg.as_str() {
             "-p" => data_path = Some(args.next().expect(USAGE)),
             "--path-corpus" => corpus_path = Some(args.next().expect(USAGE)),
@@ -118,23 +129,37 @@ fn main() -> ExitCode {
     let mut errors = Vec::new();
 
     macro_rules! run {
-        ($fn:ident) => {{
-            let start = std::time::Instant::now();
+        ($fn:ident) => {
+            if commands.contains(stringify!($fn)) {
+                let start = std::time::Instant::now();
 
-            println!("\n{}:", stringify!($fn));
-            if let Err(error) = $fn(&args, &ctx) {
-                eprintln!("  Error: {error:?}");
-                errors.push((stringify!($fn), error));
-            };
+                println!("\n{}:", stringify!($fn));
+                if let Err(error) = $fn(&args, &ctx) {
+                    eprintln!("  Error: {error:?}");
+                    errors.push((stringify!($fn), error));
+                };
 
-            println!("  Took {:.3?}", start.elapsed());
-        }};
+                println!("  Took {:.3?}", start.elapsed());
+            }
+        };
     }
 
-    run!(dump_levels);
-    run!(analyze_index_bucket);
-    run!(analyze_corpus_bucket);
-    // run!(analyze_graph_bucket);
+    macro_rules! run_enabled {
+        ($($fn:ident),+) => {
+            if commands.is_empty() {
+                $(commands.insert(stringify!($fn).to_owned());)+
+            }
+
+            $(run!($fn);)+
+        };
+    }
+
+    run_enabled!(
+        dump_levels,
+        analyze_index_bucket,
+        analyze_corpus_bucket,
+        analyze_graph_bucket
+    );
 
     if errors.is_empty() {
         println!("\nOK");
@@ -369,9 +394,9 @@ fn analyze_corpus_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), 
     Ok(())
 }
 
-// fn analyze_graph_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), Error<'args>> {
-//     Ok(())
-// }
+fn analyze_graph_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), Error<'args>> {
+    todo!()
+}
 
 // MARK: Utilities
 
