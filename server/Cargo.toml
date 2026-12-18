@@ -18,7 +18,7 @@ path = "src/main.rs"
 doc = false
 
 [dependencies]
-sonic-core = { workspace = true, default-features = false, features = ["config-parsing"] }
+sonic-core = { workspace = true, features = ["default", "config-parsing"] }
 tracing = { version = "=0.1.44", default-features = false }
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["std", "fmt", "ansi", "env-filter"] }
 clap = { version = "=4.6.7", default-features = false, features = ["std", "cargo", "color", "help", "usage", "error-context", "suggestions"] }
@@ -36,7 +36,7 @@ rustls = { optional = true, version = "=0.23.46", default-features = false, feat
 time = { optional = true, version = "=0.3.55", default-features = false, features = ["parsing"] }
 
 [dev-dependencies]
-sonic_client = { workspace = true, features = ["sync", "tracing", "raw-api", "experimental-api"] }
+sonic_client = { workspace = true, features = ["default", "sync", "tracing", "raw-api", "experimental-api"] }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "=0.31.3", default-features = false, features = ["signal"] }

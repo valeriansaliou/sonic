@@ -20,7 +20,7 @@ autobenches = false
 
 [dependencies]
 sonic-core = { workspace = true }
-sonic-server = { workspace = true, features = ["experimental-api"] }
+sonic-server = { workspace = true, features = ["default", "experimental-api"] }
 
 [lib]
 name = "sonic_tools"
