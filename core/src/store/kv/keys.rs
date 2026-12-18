@@ -451,7 +451,7 @@ impl<'db> std::fmt::Debug for IidToTermsIter<'db> {
     }
 }
 
-pub fn prefix_range(bucket: &Bucket) -> std::ops::Range<Vec<u8>> {
+pub fn bucket_range(bucket: &Bucket) -> std::ops::Range<Vec<u8>> {
     let start = bucket::encode(*bucket);
 
     let mut end = Vec::clone(&start);
@@ -544,7 +544,7 @@ mod tests {
 
     #[test]
     fn it_computes_key_ranges() {
-        let range = prefix_range(&Bucket::from("ABC"));
+        let range = bucket_range(&Bucket::from("ABC"));
         assert_eq!(range.start, &[3, b'A', b'B', b'C']);
         assert_eq!(range.end, &[3, b'A', b'B', b'C' + 1]);
     }

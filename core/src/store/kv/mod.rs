@@ -239,7 +239,7 @@ impl GenericRocksDbStore for KvStore {
     }
 
     fn bucket_key_ranges(bucket: &Bucket) -> Vec<(Option<&'static str>, std::ops::Range<Vec<u8>>)> {
-        let prefix_range = keys::prefix_range(bucket);
+        let prefix_range = keys::bucket_range(bucket);
 
         (CF_NAMES.iter())
             .map(|&cf_name| (Some(cf_name), prefix_range.clone()))

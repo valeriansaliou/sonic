@@ -107,7 +107,7 @@ impl GenericRocksDbStore for ObjectStore {
     }
 
     fn bucket_key_ranges(bucket: &Bucket) -> Vec<(Option<&'static str>, std::ops::Range<Vec<u8>>)> {
-        vec![(None, keys::prefix_range(bucket))]
+        vec![(None, keys::bucket_range(bucket))]
     }
 }
 
@@ -434,7 +434,7 @@ pub(crate) mod keys {
         }
     }
 
-    pub(super) fn prefix_range(bucket: &Bucket) -> std::ops::Range<Vec<u8>> {
+    pub(super) fn bucket_range(bucket: &Bucket) -> std::ops::Range<Vec<u8>> {
         let bucket_bytes = bucket.as_bytes();
 
         let mut start = Vec::with_capacity(bucket_bytes.len() + 1);
