@@ -1,1 +1,1 @@
-../../../server/tests/common/format.rs
+../../../server/tests/common/formatting.rs
