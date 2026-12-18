@@ -395,7 +395,7 @@ impl FragmentMetadata {
     }
 }
 
-pub(crate) mod keys {
+pub mod keys {
     use crate::store::{Bucket, GenericOid, ITEM_PART_MAX_LEN_ERROR};
 
     #[allow(dead_code)]
@@ -434,12 +434,18 @@ pub(crate) mod keys {
         }
     }
 
-    pub(super) fn bucket_range(bucket: &Bucket) -> std::ops::Range<Vec<u8>> {
+    pub fn bucket_prefix(bucket: &Bucket) -> Vec<u8> {
         let bucket_bytes = bucket.as_bytes();
 
-        let mut start = Vec::with_capacity(bucket_bytes.len() + 1);
-        start.push(u8::try_from(bucket_bytes.len()).expect(ITEM_PART_MAX_LEN_ERROR));
-        start.extend_from_slice(bucket_bytes);
+        let mut prefix = Vec::with_capacity(bucket_bytes.len() + 1);
+        prefix.push(u8::try_from(bucket_bytes.len()).expect(ITEM_PART_MAX_LEN_ERROR));
+        prefix.extend_from_slice(bucket_bytes);
+
+        prefix
+    }
+
+    pub fn bucket_range(bucket: &Bucket) -> std::ops::Range<Vec<u8>> {
+        let start = bucket_prefix(bucket);
 
         let mut end = Vec::clone(&start);
         // SAFETY: We’ve already pushed at least one byte.

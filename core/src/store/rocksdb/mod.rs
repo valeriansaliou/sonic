@@ -180,6 +180,8 @@ pub trait GenericRocksDbStoreExt {
 
     fn approximate_size(&self) -> u64;
 
+    fn approximate_size_range(&self, range: rocksdb::Range) -> u64;
+
     fn keys(
         &self,
         cf: &str,
@@ -249,8 +251,12 @@ impl<Store: GenericRocksDbStore> GenericRocksDbStoreExt for Store {
         //   contain `u8::MAX`, so we’re fine.
         let end_key = &[u8::MAX, u8::MAX];
 
+        self.approximate_size_range(rocksdb::Range::new(start_key, end_key))
+    }
+
+    fn approximate_size_range(&self, range: rocksdb::Range) -> u64 {
         self.database()
-            .get_approximate_sizes(&[rocksdb::Range::new(start_key, end_key)])
+            .get_approximate_sizes(&[range])
             .into_iter()
             .sum()
     }
