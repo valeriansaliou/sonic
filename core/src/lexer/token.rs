@@ -541,6 +541,7 @@ pub mod preprocessor {
     }
 
     impl<'s> PreprocessorOutput<'s> {
+        #[must_use]
         pub fn tokens(&'s self) -> TokensIter<'s> {
             TokensIter {
                 spans: self.spans.iter(),
@@ -550,14 +551,17 @@ pub mod preprocessor {
         }
 
         /// Same as `.tokens().len()`, but avoids having to create the iterator.
+        #[must_use]
         pub const fn token_count(&self) -> usize {
             self.spans.len()
         }
 
+        #[must_use]
         pub fn original_text(&'s self) -> &'s str {
             self.text_original
         }
 
+        #[must_use]
         pub fn normalized_text(&'s self) -> &'s str {
             self.text_normalized.as_str()
         }
