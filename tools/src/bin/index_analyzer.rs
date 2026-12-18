@@ -5,24 +5,32 @@
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::process::ExitCode;
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 
+use sonic::lexer::preprocessor::Preprocessor;
+use sonic::rocksdb;
 use sonic::store::kv::{self, KvStorePool};
+use sonic::store::object::{self, ObjectStorePool};
 use sonic::store::rocksdb::GenericRocksDbStoreExt;
 use sonic::store::{Bucket, StoreItemPart};
 use sonic_tools::util::formatting::HumanBytes;
 
 // TODO: Support analyzing all collections.
-const USAGE: &str = r#"Usage: index_size_analyzer <SONIC_INDEX_PATH> [COMMAND]... [OPTION]...
+const USAGE: &str = r#"Usage: index_size_analyzer [COMMAND]... [OPTION]...
 
 COMMAND:
   bucket_key_sizes: Report the uncompressed size of each type of key.
 
 OPTION:
+  -p <SONIC_DATA_PATH>: Path to a directory containing `object`, `kv` and `fst`.
+  --path-corpus <SONIC_CORPUS_PATH>: Path to a `object` directory.
+  --path-index <SONIC_INDEX_PATH>: Path to a `kv` directory.
+  --path-graph <SONIC_GRAPH_PATH>: Path to a `fst` directory.
+  --path-config <SONIC_CONFIG_PATH>: Path to your Sonic configuration.
   -c <COLLECTION>: Name of a collection (always required for now).
   -b <BUCKET>: Name of a bucket.
-  --config <SONIC_CONFIG_PATH>: Path to your Sonic configuration.
 "#;
 
 struct Args<'a> {
@@ -31,28 +39,51 @@ struct Args<'a> {
 }
 
 struct Context {
+    config: sonic::Config,
     kv_pool: KvStorePool,
+    object_pool: ObjectStorePool,
 }
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
 
-    let index_path = args.next().expect(USAGE);
+    let mut data_path = None;
+    let mut corpus_path = None;
+    let mut index_path = None;
+    let mut graph_path = None;
     let mut config_path = None;
     let mut collection = None;
     let mut bucket = None;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "-p" => data_path = Some(args.next().expect(USAGE)),
+            "--path-corpus" => corpus_path = Some(args.next().expect(USAGE)),
+            "--path-index" => index_path = Some(args.next().expect(USAGE)),
+            "--path-graph" => graph_path = Some(args.next().expect(USAGE)),
             "-c" => collection = Some(args.next().expect(USAGE)),
             "-b" => bucket = Some(args.next().expect(USAGE)),
-            "--config" => config_path = Some(args.next().expect(USAGE)),
+            "--path-config" => config_path = Some(args.next().expect(USAGE)),
             arg => {
                 eprintln!("Unknown argument {arg:?}.\n\n{USAGE}");
                 return ExitCode::FAILURE;
             }
         }
     }
+
+    let data_path = data_path.map(PathBuf::from);
+    let corpus_path = corpus_path
+        .map(PathBuf::from)
+        .or(data_path.as_ref().map(|p| p.join("object")))
+        .expect(USAGE);
+    let index_path = index_path
+        .map(PathBuf::from)
+        .or(data_path.as_ref().map(|p| p.join("kv")))
+        .expect(USAGE);
+    let graph_path = graph_path
+        .map(PathBuf::from)
+        .or(data_path.as_ref().map(|p| p.join("fst")))
+        .expect(USAGE);
 
     let collection = collection.expect(USAGE);
     let collection = to_store_item_part(collection.as_str());
@@ -62,19 +93,27 @@ fn main() -> ExitCode {
     let args = Args { collection, bucket };
 
     println!("Configuration:");
+    println!("  - Corpus path: {corpus_path:?}");
     println!("  - Index path: {index_path:?}");
+    println!("  - Graph path: {graph_path:?}");
     match config_path {
         Some(ref config_path) => println!("  - Sonic config: {config_path:?}"),
         None => println!("  - Sonic config: default"),
     }
 
-    let sonic_config = sonic::config::read_opt(config_path.as_deref());
-    let mut kv_store_config = Arc::into_inner(sonic_config.store.kv).unwrap();
-    kv_store_config.path = Path::new(&index_path).to_path_buf();
+    let mut sonic_config = sonic::config::read_opt(config_path.as_deref());
+    Arc::get_mut(&mut sonic_config.store.object).unwrap().path = corpus_path;
+    Arc::get_mut(&mut sonic_config.store.kv).unwrap().path = index_path;
+    Arc::get_mut(&mut sonic_config.store.fst).unwrap().path = graph_path;
 
-    let kv_pool = kv::KvStorePool::new(Arc::new(kv_store_config));
+    let kv_pool = kv::KvStorePool::new(Arc::clone(&sonic_config.store.kv));
+    let object_pool = object::ObjectStorePool::new(Arc::clone(&sonic_config.store.object));
 
-    let ctx = Context { kv_pool };
+    let ctx = Context {
+        config: sonic_config,
+        kv_pool,
+        object_pool,
+    };
 
     let mut errors = Vec::new();
 
@@ -93,7 +132,9 @@ fn main() -> ExitCode {
     }
 
     run!(dump_levels);
-    run!(analyze_bucket);
+    run!(analyze_index_bucket);
+    run!(analyze_corpus_bucket);
+    // run!(analyze_graph_bucket);
 
     if errors.is_empty() {
         println!("\nOK");
@@ -116,6 +157,7 @@ enum Error<'a> {
     MissingCollection(StoreItemPart<'a>),
     NeedBucket,
     MissingBucket(Bucket<'a>),
+    MissingDefaultCf,
 }
 
 fn dump_levels<'args>(args: &'args Args, ctx: &Context) -> Result<(), Error<'args>> {
@@ -131,7 +173,7 @@ fn dump_levels<'args>(args: &'args Args, ctx: &Context) -> Result<(), Error<'arg
     Ok(())
 }
 
-fn analyze_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), Error<'args>> {
+fn analyze_index_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), Error<'args>> {
     let collection = args.collection;
     let Some(bucket) = args.bucket else {
         return Err(Error::NeedBucket);
@@ -145,7 +187,7 @@ fn analyze_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), Error<'
     let mut size_per_key_variant: HashMap<kv::keys::KeyVariant, (usize, u64, u64)> = HashMap::new();
 
     for &cf in kv::CF_NAMES {
-        let Some(mut kv_iter) = kv_store.keys(cf, kv::keys::prefix_range(&bucket)) else {
+        let Some(mut kv_iter) = kv_store.keys(cf, kv::keys::bucket_range(&bucket)) else {
             eprintln!("  Column family {cf:?} is missing, ignoring.");
             continue;
         };
@@ -192,7 +234,7 @@ fn analyze_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), Error<'
 
         println!("  Value sizes per key type:");
         println!(
-            "                Variant  %                           Total      Key         Value     "
+            "               Key type  %                           Total      Keys        Values    "
         );
         println!(
             "    ----------------------------------------------------------------------------------"
@@ -213,6 +255,123 @@ fn analyze_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), Error<'
 
     Ok(())
 }
+
+fn analyze_corpus_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), Error<'args>> {
+    let collection = args.collection;
+    let Some(bucket) = args.bucket else {
+        return Err(Error::NeedBucket);
+    };
+
+    let Some(object_store) = ctx.object_pool.acquire(false, collection, None).unwrap() else {
+        return Err(Error::MissingCollection(collection));
+    };
+    let object_store = object_store.read().unwrap();
+
+    let mut read_opts = rocksdb::ReadOptions::default();
+    // PERF: Never set `fill_cache` to `false` here: benchmarks show a 3× slowdown!
+    read_opts.fill_cache(true);
+    // PERF: Auto read-ahead is good enough for our use case.
+    read_opts.set_auto_readahead_size(true);
+    // PERF: Async I/O is unnecessary: we have a high throughput.
+    read_opts.set_async_io(false);
+
+    eprintln!("  Note that the current implementation ignores fragments.");
+
+    let bucket_range = object::keys::bucket_range(&bucket);
+
+    let approximate_size = object_store
+        .approximate_size_range(rocksdb::Range::new(&bucket_range.start, &bucket_range.end));
+
+    println!(
+        "  Approximate corpus size (compressed): {approximate_size:.1}",
+        approximate_size = HumanBytes(approximate_size),
+    );
+
+    #[derive(Debug, Default)]
+    pub struct Stats {
+        pub min: u64,
+        pub max: u64,
+        pub total: u64,
+    }
+
+    impl Stats {
+        fn record(&mut self, value: u64) {
+            match (value, &mut self.min, &mut self.max) {
+                (value, min, _) if value.lt(min) => *min = value,
+                (value, _, max) if value.gt(max) => *max = value,
+                _ => {}
+            }
+
+            self.total += value;
+        }
+    }
+
+    let mut token_count_stats = Stats::default();
+    let mut size_stats = Stats::default();
+    let mut object_count = 0u64;
+
+    let preprocessor = Preprocessor::from_app_conf(&ctx.config);
+
+    for object_prefix in object_store.object_prefixes(object::keys::bucket_prefix(&bucket)) {
+        let object_prefix = object_prefix.unwrap();
+
+        let object_metadata = object_store
+            .get_object_metadata(&object_prefix, &read_opts)
+            .unwrap()
+            .unwrap_or_default();
+
+        let Some(object_data) = object_store
+            .get_object_data(&object_prefix, &read_opts)
+            .unwrap()
+        else {
+            continue;
+        };
+
+        let object_data = std::str::from_utf8(object_data.as_ref()).unwrap();
+
+        size_stats.record(object_data.len() as u64);
+
+        let tokens = preprocessor.preprocess(object_data, object_metadata.lang());
+
+        token_count_stats.record(tokens.token_count() as u64);
+
+        object_count += 1;
+    }
+
+    let size_mean = (size_stats.total as f64) / (object_count as f64);
+
+    let Stats {
+        min: size_min,
+        max: size_max,
+        total: size_total,
+    } = size_stats;
+
+    let token_count_mean = (token_count_stats.total as f64) / (object_count as f64);
+
+    let Stats {
+        min: token_count_min,
+        max: token_count_max,
+        total: token_count_total,
+    } = token_count_stats;
+
+    println!(
+        "  Object sizes (uncompressed): min: {size_min} B, mean: {size_mean:.3} B, max: {size_max} B (total: {size_total:.1})",
+        size_total = HumanBytes(size_total),
+    );
+    println!(
+        "  Token counts: min: {token_count_min}, mean: {token_count_mean:.3}, max: {token_count_max} (total: {token_count_total})"
+    );
+    println!(
+        "  Approximate corpus compression ratio (including overhead): {ratio:.2}",
+        ratio = (size_total as f64) / (approximate_size as f64),
+    );
+
+    Ok(())
+}
+
+// fn analyze_graph_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), Error<'args>> {
+//     Ok(())
+// }
 
 // MARK: Utilities
 
