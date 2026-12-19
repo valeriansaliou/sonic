@@ -4,7 +4,8 @@
 // Copyright: 2026, Rémi Bardon <remi@remibardon.name>
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
-use std::collections::{HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -237,6 +238,11 @@ fn analyze_index_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), E
 
     let mut size_per_key_variant: HashMap<kv::keys::KeyVariant, VariantStats> = HashMap::new();
 
+    // Heap holds (value_len, key); Reverse makes the smallest value_len sit at the top.
+    const LARGE_KEY_MAX_COUNT: usize = 10;
+    let mut heap: BinaryHeap<Reverse<(usize, Box<[u8]>)>> =
+        BinaryHeap::with_capacity(LARGE_KEY_MAX_COUNT + 1);
+
     for &cf in kv::CF_NAMES {
         let Some(mut kv_iter) = kv_store.keys(cf, kv::keys::bucket_range(&bucket)) else {
             eprintln!("  Column family {cf:?} is missing, ignoring.");
@@ -258,6 +264,16 @@ fn analyze_index_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), E
             stats.count += 1;
             stats.keys.record(key.len() as u64);
             stats.values.record(value.len() as u64);
+
+            if heap.len() < LARGE_KEY_MAX_COUNT {
+                heap.push(Reverse((value.len(), Box::from(key))));
+            } else if let Some(Reverse((min_len, _))) = heap.peek() {
+                // Only allocate/push when this entry beats the current smallest.
+                if value.len() > *min_len {
+                    heap.pop();
+                    heap.push(Reverse((value.len(), Box::from(key))));
+                }
+            }
 
             kv_iter.next();
         }
@@ -314,6 +330,19 @@ fn analyze_index_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), E
                 size_human = HumanBytes(size),
                 size_keys_human = HumanBytes(size_keys),
                 size_values_human = HumanBytes(size_values),
+            );
+        }
+
+        println!("  Largest keys:");
+        let large_keys = heap.into_sorted_vec();
+        let max_size = large_keys.first().unwrap().0.0 as u64;
+        for (size, key) in large_keys.into_iter().map(|v| v.0) {
+            let size = size as u64;
+            println!(
+                "    {proportion} {size_human:>5.1}: {key_pretty}",
+                proportion = progress_bar(size, max_size, 20, 2),
+                size_human = HumanBytes(size),
+                key_pretty = kv::keys::debug_print(&key).unwrap(),
             );
         }
     }

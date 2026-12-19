@@ -310,6 +310,22 @@ macro_rules! declare_store_keys {
                 }
             }
         }
+
+        impl KeyVariant {
+            pub fn debug_print<'a>(
+                &self,
+                key: &'a [u8],
+            ) -> Result<String, Box<dyn std::error::Error + 'a>> {
+                #[inline]
+                fn to_string(value: impl std::fmt::Display) -> String {
+                    value.to_string()
+                }
+
+                match self {
+                    $(Self::$case => $case::parse(key).map(to_string),)+
+                }
+            }
+        }
     };
     (@keys_enum [$($found:tt)*] [$($path1:ident)::+; $($path2:ident)::+; $($rest:tt)*]) => {
         declare_store_keys!(@keys_enum [$($found)*] [$($path2)::+; $($rest)*]);
@@ -459,6 +475,10 @@ pub fn bucket_range(bucket: &Bucket) -> std::ops::Range<Vec<u8>> {
     *end.last_mut().unwrap() += 1;
 
     start..end
+}
+
+pub fn debug_print<'a>(key: &'a [u8]) -> Result<String, Box<dyn std::error::Error + 'a>> {
+    KeyVariant::try_from(key)?.debug_print(key)
 }
 
 // MARK: - Tests
