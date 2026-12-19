@@ -20,7 +20,7 @@ use std::sync::atomic;
 
 use hashbrown::HashMap;
 use indexmap::{IndexMap, IndexSet};
-use rayon::iter::{IntoParallelIterator, ParallelBridge, ParallelIterator};
+use rayon::iter::{ParallelBridge, ParallelIterator};
 use thread_local::ThreadLocal;
 
 use crate::Context as _;
@@ -124,7 +124,6 @@ impl<'a> super::Executor<'a> {
         object_store
             .bucket_prefixes()
             .par_bridge()
-            .into_par_iter()
             .try_for_each(|bucket_prefix| {
                 let ctx_cell = sst_writers.get_or(|| {
                     let mut sst_writer = {
