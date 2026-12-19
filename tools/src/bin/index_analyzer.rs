@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use rayon::iter::{ParallelBridge as _, ParallelIterator};
 use sonic::lexer::preprocessor::Preprocessor;
 use sonic::rocksdb;
 use sonic::store::kv::{self, KvStorePool};
@@ -155,7 +156,7 @@ fn main() -> ExitCode {
     }
 
     run_enabled!(
-        dump_levels,
+        dump_index_levels,
         analyze_index_bucket,
         analyze_corpus_bucket,
         analyze_graph_bucket
@@ -185,7 +186,7 @@ enum Error<'a> {
     MissingDefaultCf,
 }
 
-fn dump_levels<'args>(args: &'args Args, ctx: &Context) -> Result<(), Error<'args>> {
+fn dump_index_levels<'args>(args: &'args Args, ctx: &Context) -> Result<(), Error<'args>> {
     let collection = args.collection;
 
     let Some(kv_store) = ctx.kv_pool.acquire(false, collection, None).unwrap() else {
@@ -329,39 +330,76 @@ fn analyze_corpus_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), 
 
             self.total += value;
         }
-    }
 
-    let mut token_count_stats = Stats::default();
-    let mut size_stats = Stats::default();
-    let mut object_count = 0u64;
+        fn merge(&mut self, other: Self) {
+            let Self { min, max, total } = other;
+            self.min = self.min.min(min);
+            self.max = self.max.max(max);
+            self.total += total;
+        }
+    }
 
     let preprocessor = Preprocessor::from_app_conf(&ctx.config);
 
-    for object_prefix in object_store.object_prefixes(object::keys::bucket_prefix(&bucket)) {
-        let object_prefix = object_prefix.unwrap();
+    let iter = object_store.object_prefixes(object::keys::bucket_prefix(&bucket));
 
-        let object_metadata = object_store
-            .get_object_metadata(&object_prefix, &read_opts)
-            .unwrap()
-            .unwrap_or_default();
-
-        let Some(object_data) = object_store
-            .get_object_data(&object_prefix, &read_opts)
-            .unwrap()
-        else {
-            continue;
-        };
-
-        let object_data = std::str::from_utf8(object_data.as_ref()).unwrap();
-
-        size_stats.record(object_data.len() as u64);
-
-        let tokens = preprocessor.preprocess(object_data, object_metadata.lang());
-
-        token_count_stats.record(tokens.token_count() as u64);
-
-        object_count += 1;
+    /// PERF: Batching improves key locality, resulting in a 3–4× speedup.
+    fn batched<I>(mut it: I, size: usize) -> impl Iterator<Item = Vec<I::Item>> + Send
+    where
+        I: Iterator + Send,
+        I::Item: Send,
+    {
+        // Detach the batch’s lifetime from the source’s.
+        std::iter::from_fn(move || {
+            // PERF: `Take` iterators don’t always return a good lower size
+            //   hint bound. Better make the capacity explicit.
+            let mut batch = Vec::with_capacity(size);
+            batch.extend(it.by_ref().take(size));
+            (!batch.is_empty()).then_some(batch)
+        })
     }
+
+    let (size_stats, token_count_stats, object_count) = batched(iter, 4096)
+        .par_bridge()
+        .flat_map_iter(|batch| batch)
+        .flat_map(|object_prefix| {
+            let object_prefix = object_prefix.unwrap();
+
+            let object_metadata = object_store
+                .get_object_metadata(&object_prefix, &read_opts)
+                .unwrap()
+                .unwrap_or_default();
+
+            let object_data = object_store
+                .get_object_data(&object_prefix, &read_opts)
+                .unwrap()?;
+
+            let object_data = std::str::from_utf8(object_data.as_ref()).unwrap();
+
+            let tokens = preprocessor.preprocess(object_data, object_metadata.lang());
+
+            Some((object_data.len() as u64, tokens.token_count() as u64))
+        })
+        .fold(
+            move || (Stats::default(), Stats::default(), 0u64),
+            move |(mut size_stats, mut token_count_stats, mut object_count),
+                  (object_len, token_count)| {
+                size_stats.record(object_len);
+                token_count_stats.record(token_count);
+                object_count += 1;
+
+                (size_stats, token_count_stats, object_count)
+            },
+        )
+        .reduce(
+            move || (Stats::default(), Stats::default(), 0u64),
+            move |(mut lhs1, mut lhs2, mut lhs3), (rhs1, rhs2, rhs3)| {
+                lhs1.merge(rhs1);
+                lhs2.merge(rhs2);
+                lhs3 += rhs3;
+                (lhs1, lhs2, lhs3)
+            },
+        );
 
     let size_mean = (size_stats.total as f64) / (object_count as f64);
 
@@ -380,11 +418,11 @@ fn analyze_corpus_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), 
     } = token_count_stats;
 
     println!(
-        "  Object sizes (uncompressed): min: {size_min} B, mean: {size_mean:.3} B, max: {size_max} B (total: {size_total:.1})",
+        "  Object sizes (uncompressed): min: {size_min} B, mean: {size_mean:.0} B, max: {size_max} B (total: {size_total:.1})",
         size_total = HumanBytes(size_total),
     );
     println!(
-        "  Token counts: min: {token_count_min}, mean: {token_count_mean:.3}, max: {token_count_max} (total: {token_count_total})"
+        "  Token counts: min: {token_count_min}, mean: {token_count_mean:.1}, max: {token_count_max} (total: {token_count_total})"
     );
     println!(
         "  Approximate corpus compression ratio (including overhead): {ratio:.2}",

@@ -3058,6 +3058,7 @@ dependencies = [
 name = "sonic-tools"
 version = "0.0.0"
 dependencies = [
+ "rayon",
  "sonic-core",
  "sonic-server",
 ]

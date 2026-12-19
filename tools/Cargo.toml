@@ -19,6 +19,7 @@ autotests = false
 autobenches = false
 
 [dependencies]
+rayon = { workspace = true }
 sonic-core = { workspace = true }
 sonic-server = { workspace = true, features = ["default", "experimental-api"] }
 
