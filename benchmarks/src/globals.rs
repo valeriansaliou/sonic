@@ -11,12 +11,12 @@ use std::sync::LazyLock;
 macro_rules! constant {
     ($var:ident, default: $default:expr) => {
         $var.unwrap_or_else(|| {
+            let default = $default;
             tracing::info!(
-                "`{}` not configured, using {:?} as default.",
+                "`{}` not configured, using {default:?} as default.",
                 stringify!($var),
-                $default
             );
-            $default
+            default
         })
     };
 }
