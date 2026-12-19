@@ -42,8 +42,10 @@ pub mod prelude {
     pub use crate::{constant, env_usize};
 }
 
+static GLOBAL_SEED: LazyLock<u64> = LazyLock::new(util::random::random_seed);
+
 pub struct RunContext {
-    pub id: u16,
+    pub id: u64,
     pub run_name: Option<String>,
     pub seed: LazyLock<u64>,
     pub addr: std::net::SocketAddr,
@@ -57,13 +59,14 @@ pub struct RunContext {
 
 impl RunContext {
     pub fn new(cleanup_on_drop: bool) -> Self {
-        let run_id = new_run_id();
+        let run_idx = new_run_idx();
+        let run_id = GLOBAL_SEED.wrapping_add(run_idx as u64);
 
         Self {
             id: run_id,
             run_name: None,
             seed: LazyLock::new(util::random::random_seed),
-            addr: (std::net::Ipv6Addr::LOCALHOST, 1491 + run_id).into(),
+            addr: (std::net::Ipv6Addr::LOCALHOST, 1491 + run_idx).into(),
             password: String::new(),
             multiplexer: Arc::new(SonicMultiplexer::new().unwrap()),
             sonic: None,
@@ -74,7 +77,7 @@ impl RunContext {
     }
 }
 
-pub fn new_data_path(base: impl AsRef<Path>, test_id: u16) -> PathBuf {
+pub fn new_data_path(base: impl AsRef<Path>, test_id: u64) -> PathBuf {
     let path = base.as_ref().join(test_id.to_string());
 
     if !path.exists() {
@@ -84,7 +87,7 @@ pub fn new_data_path(base: impl AsRef<Path>, test_id: u16) -> PathBuf {
     path
 }
 
-pub fn new_empty_data_path(base: impl AsRef<Path>, test_id: u16) -> PathBuf {
+pub fn new_empty_data_path(base: impl AsRef<Path>, test_id: u64) -> PathBuf {
     let path = base.as_ref().join(test_id.to_string());
 
     if path.exists() {
@@ -96,14 +99,15 @@ pub fn new_empty_data_path(base: impl AsRef<Path>, test_id: u16) -> PathBuf {
     path
 }
 
-pub fn new_run_id() -> u16 {
+pub fn new_run_idx() -> u16 {
     static RUN_COUNTER: AtomicU16 = AtomicU16::new(0);
 
     RUN_COUNTER.fetch_add(1, atomic::Ordering::SeqCst)
 }
 
-pub fn new_raw_run_context() -> (u16, PathGuard) {
-    let run_id = new_run_id();
+pub fn new_raw_run_context() -> (u64, PathGuard) {
+    let run_idx = new_run_idx();
+    let run_id = GLOBAL_SEED.wrapping_add(run_idx as u64);
 
     let data_path = new_empty_data_path(BENCH_DATA_PATH, run_id);
 
