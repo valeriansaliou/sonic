@@ -993,14 +993,24 @@ pub mod lexing {
         }
     }
 
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
     pub enum TokenKind {
         Normal,
         Special(SpecialTokenKind),
         Stopword,
     }
 
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    impl std::fmt::Debug for TokenKind {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                Self::Normal => write!(f, "Normal"),
+                Self::Special(kind) => std::fmt::Debug::fmt(kind, f),
+                Self::Stopword => write!(f, "Stopword"),
+            }
+        }
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
     pub enum SpecialTokenKind {
         EmailAddress,
         Username,
