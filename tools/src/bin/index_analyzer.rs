@@ -228,7 +228,14 @@ fn analyze_index_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), E
     };
     let kv_store = kv_store.read().unwrap();
 
-    let mut size_per_key_variant: HashMap<kv::keys::KeyVariant, (usize, u64, u64)> = HashMap::new();
+    #[derive(Default)]
+    struct VariantStats {
+        count: usize,
+        keys: NumStats,
+        values: NumStats,
+    }
+
+    let mut size_per_key_variant: HashMap<kv::keys::KeyVariant, VariantStats> = HashMap::new();
 
     for &cf in kv::CF_NAMES {
         let Some(mut kv_iter) = kv_store.keys(cf, kv::keys::bucket_range(&bucket)) else {
@@ -247,21 +254,20 @@ fn analyze_index_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), E
 
             // println!("  - {key:?} ({key_variant:?}): {value:?}");
 
-            let (count, keys_size, value_size) =
-                size_per_key_variant.entry(key_variant).or_default();
-            *count += 1;
-            *keys_size += key.len() as u64;
-            *value_size += value.len() as u64;
+            let stats = size_per_key_variant.entry(key_variant).or_default();
+            stats.count += 1;
+            stats.keys.record(key.len() as u64);
+            stats.values.record(value.len() as u64);
 
             kv_iter.next();
         }
     }
 
     let total_size_keys = (size_per_key_variant.values())
-        .map(|(_, size, _)| size)
+        .map(|stats| stats.keys.total)
         .sum::<u64>();
     let total_size_values = (size_per_key_variant.values())
-        .map(|(_, _, size)| size)
+        .map(|stats| stats.values.total)
         .sum::<u64>();
     let total_size = total_size_keys + total_size_values;
     println!(
@@ -283,11 +289,26 @@ fn analyze_index_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), E
         println!(
             "    ----------------------------------------------------------------------------------"
         );
-        for (variant, (count, size_keys, size_values)) in size_per_key_variant {
+        for (variant, stats) in size_per_key_variant {
+            let VariantStats {
+                count,
+                keys,
+                values,
+            } = stats;
+            let NumStats {
+                min: size_keys_min,
+                max: size_keys_max,
+                total: size_keys,
+            } = keys;
+            let NumStats {
+                min: size_values_min,
+                max: size_values_max,
+                total: size_values,
+            } = values;
             let size = size_keys + size_values;
 
             println!(
-                "    {variant:>19}: {proportion} {size_human:>5.1} ({size_keys_human:>5.1} + {size_values_human:>5.1})\t(elems: {count}, size: {size}, size_keys: {size_keys}, size_values: {size_values})",
+                "    {variant:>19}: {proportion} {size_human:>5.1} ({size_keys_human:>5.1} + {size_values_human:>5.1})\t(elems: {count}, size: {size}, size_keys: {size_keys} ({size_keys_min}–{size_keys_max}), size_values: {size_values} ({size_values_min}–{size_values_max}))",
                 variant = format!("{variant:?}"),
                 proportion = progress_bar(size, total_size, 20, 0),
                 size_human = HumanBytes(size),
@@ -330,42 +351,6 @@ fn analyze_corpus_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), 
         "  Approximate corpus size (compressed): {approximate_size:.1}",
         approximate_size = HumanBytes(approximate_size),
     );
-
-    struct NumStats {
-        min: u64,
-        max: u64,
-        total: u64,
-    }
-
-    impl Default for NumStats {
-        fn default() -> Self {
-            Self {
-                min: u64::MAX,
-                max: u64::MIN,
-                total: 0u64,
-            }
-        }
-    }
-
-    impl NumStats {
-        fn record(&mut self, value: u64) {
-            match (value, &mut self.min, &mut self.max) {
-                (value, min, _) if value.lt(min) => *min = value,
-                (value, _, max) if value.gt(max) => *max = value,
-                _ => {}
-            }
-
-            self.total += value;
-        }
-
-        fn merge(&mut self, other: Self) {
-            let Self { min, max, total } = other;
-
-            self.min = self.min.min(min);
-            self.max = self.max.max(max);
-            self.total += total;
-        }
-    }
 
     #[derive(Default)]
     struct Stats {
@@ -529,6 +514,42 @@ fn analyze_graph_bucket<'args>(_args: &'args Args, _ctx: &Context) -> Result<(),
 }
 
 // MARK: Utilities
+
+struct NumStats {
+    min: u64,
+    max: u64,
+    total: u64,
+}
+
+impl Default for NumStats {
+    fn default() -> Self {
+        Self {
+            min: u64::MAX,
+            max: u64::MIN,
+            total: 0u64,
+        }
+    }
+}
+
+impl NumStats {
+    fn record(&mut self, value: u64) {
+        match (value, &mut self.min, &mut self.max) {
+            (value, min, _) if value.lt(min) => *min = value,
+            (value, _, max) if value.gt(max) => *max = value,
+            _ => {}
+        }
+
+        self.total += value;
+    }
+
+    fn merge(&mut self, other: Self) {
+        let Self { min, max, total } = other;
+
+        self.min = self.min.min(min);
+        self.max = self.max.max(max);
+        self.total += total;
+    }
+}
 
 fn to_store_item_part(str: &str) -> StoreItemPart<'_> {
     sonic::store::StoreItemBuilder::from_depth_1(str).unwrap()
