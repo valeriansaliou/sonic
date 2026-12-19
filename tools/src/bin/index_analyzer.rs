@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use rayon::iter::{ParallelBridge as _, ParallelIterator};
+use sonic::lexer::lexing::TokenKind;
 use sonic::lexer::preprocessor::Preprocessor;
 use sonic::rocksdb;
 use sonic::store::kv::{self, KvStorePool};
@@ -17,22 +18,6 @@ use sonic::store::object::{self, ObjectStorePool};
 use sonic::store::rocksdb::GenericRocksDbStoreExt;
 use sonic::store::{Bucket, StoreItemPart};
 use sonic_tools::util::formatting::HumanBytes;
-
-// TODO: Support analyzing all collections.
-const USAGE: &str = r#"Usage: index_size_analyzer [COMMAND]... [OPTION]...
-
-COMMAND:
-  bucket_key_sizes: Report the uncompressed size of each type of key.
-
-OPTION:
-  -p <SONIC_DATA_PATH>: Path to a directory containing `object`, `kv` and `fst`.
-  --path-corpus <SONIC_CORPUS_PATH>: Path to a `object` directory.
-  --path-index <SONIC_INDEX_PATH>: Path to a `kv` directory.
-  --path-graph <SONIC_GRAPH_PATH>: Path to a `fst` directory.
-  --path-config <SONIC_CONFIG_PATH>: Path to your Sonic configuration.
-  -c <COLLECTION>: Name of a collection (always required for now).
-  -b <BUCKET>: Name of a bucket.
-"#;
 
 struct Args<'a> {
     collection: StoreItemPart<'a>,
@@ -49,6 +34,48 @@ fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
 
     let mut commands = HashSet::new();
+
+    macro_rules! declare_commands {
+        ($($cmd:ident: $doc:literal,)+) => {
+            const USAGE: &str = concat!(r#"Usage: index_size_analyzer [COMMAND]... [OPTION]...
+
+COMMAND:"#,
+$("\n  ", stringify!($cmd), ": ", $doc,)+ r#"
+
+OPTION:
+  -p <SONIC_DATA_PATH>: Path to a directory containing `object`, `kv` and `fst`.
+  --path-corpus <SONIC_CORPUS_PATH>: Path to a `object` directory.
+  --path-index <SONIC_INDEX_PATH>: Path to a `kv` directory.
+  --path-graph <SONIC_GRAPH_PATH>: Path to a `fst` directory.
+  --path-config <SONIC_CONFIG_PATH>: Path to your Sonic configuration.
+  -c <COLLECTION>: Name of a collection (always required for now).
+  -b <BUCKET>: Name of a bucket.
+"#);
+
+            fn run_enabled<'args>(
+                mut commands: HashSet<String>,
+                args: &'args Args,
+                ctx: &Context,
+                errors: &mut Vec<(&'static str, Error<'args>)>,
+            ) {
+                if commands.is_empty() {
+                    $(commands.insert(stringify!($cmd).to_owned());)+
+                }
+
+                $(if commands.contains(stringify!($cmd)) {
+                    run(stringify!($cmd), $cmd, args, ctx, errors);
+                })+
+            }
+        };
+    }
+
+    // TODO: Support analyzing all collections.
+    declare_commands!(
+        dump_index_levels: "Dumps RocksDB levels for the KV store (index).",
+        analyze_index_bucket: "Reports the uncompressed size of each type of key.",
+        analyze_corpus_bucket: "Reports statsabout the corpus (token count, length, etc.).",
+        analyze_graph_bucket: "Reports info about the word graph (FST)",
+    );
 
     let mut data_path = None;
     let mut corpus_path = None;
@@ -76,6 +103,10 @@ fn main() -> ExitCode {
             "-c" => collection = Some(args.next().expect(USAGE)),
             "-b" => bucket = Some(args.next().expect(USAGE)),
             "--path-config" => config_path = Some(args.next().expect(USAGE)),
+            "--help" => {
+                println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
             arg => {
                 eprintln!("Unknown argument {arg:?}.\n\n{USAGE}");
                 return ExitCode::FAILURE;
@@ -127,40 +158,27 @@ fn main() -> ExitCode {
         object_pool,
     };
 
+    fn run<'args>(
+        cmd_name: &'static str,
+        cmd: impl FnOnce(&'args Args, &Context) -> Result<(), Error<'args>>,
+        args: &'args Args,
+        ctx: &Context,
+        errors: &mut Vec<(&'static str, Error<'args>)>,
+    ) {
+        let start = std::time::Instant::now();
+
+        println!("\n{}:", cmd_name);
+        if let Err(error) = cmd(args, ctx) {
+            eprintln!("  Error: {error:?}");
+            errors.push((cmd_name, error));
+        };
+
+        println!("  Took {:.3?}", start.elapsed());
+    }
+
     let mut errors = Vec::new();
 
-    macro_rules! run {
-        ($fn:ident) => {
-            if commands.contains(stringify!($fn)) {
-                let start = std::time::Instant::now();
-
-                println!("\n{}:", stringify!($fn));
-                if let Err(error) = $fn(&args, &ctx) {
-                    eprintln!("  Error: {error:?}");
-                    errors.push((stringify!($fn), error));
-                };
-
-                println!("  Took {:.3?}", start.elapsed());
-            }
-        };
-    }
-
-    macro_rules! run_enabled {
-        ($($fn:ident),+) => {
-            if commands.is_empty() {
-                $(commands.insert(stringify!($fn).to_owned());)+
-            }
-
-            $(run!($fn);)+
-        };
-    }
-
-    run_enabled!(
-        dump_index_levels,
-        analyze_index_bucket,
-        analyze_corpus_bucket,
-        analyze_graph_bucket
-    );
+    run_enabled(commands, &args, &ctx, &mut errors);
 
     if errors.is_empty() {
         println!("\nOK");
@@ -258,9 +276,9 @@ fn analyze_index_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), E
         let mut size_per_key_variant = size_per_key_variant.into_iter().collect::<Vec<_>>();
         size_per_key_variant.sort_unstable_by_key(|(k, _)| (*k) as u8);
 
-        println!("  Value sizes per key type:");
+        println!("  Sizes per key type:");
         println!(
-            "               Key type  %                           Total      Keys        Values    "
+            "               Key type     %                        Total      Keys        Values    "
         );
         println!(
             "    ----------------------------------------------------------------------------------"
@@ -271,7 +289,7 @@ fn analyze_index_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), E
             println!(
                 "    {variant:>19}: {proportion} {size_human:>5.1} ({size_keys_human:>5.1} + {size_values_human:>5.1})\t(elems: {count}, size: {size}, size_keys: {size_keys}, size_values: {size_values})",
                 variant = format!("{variant:?}"),
-                proportion = progress_bar(size, total_size, 20),
+                proportion = progress_bar(size, total_size, 20, 0),
                 size_human = HumanBytes(size),
                 size_keys_human = HumanBytes(size_keys),
                 size_values_human = HumanBytes(size_values),
@@ -313,14 +331,23 @@ fn analyze_corpus_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), 
         approximate_size = HumanBytes(approximate_size),
     );
 
-    #[derive(Debug, Default)]
-    pub struct Stats {
-        pub min: u64,
-        pub max: u64,
-        pub total: u64,
+    struct NumStats {
+        min: u64,
+        max: u64,
+        total: u64,
     }
 
-    impl Stats {
+    impl Default for NumStats {
+        fn default() -> Self {
+            Self {
+                min: u64::MAX,
+                max: u64::MIN,
+                total: 0u64,
+            }
+        }
+    }
+
+    impl NumStats {
         fn record(&mut self, value: u64) {
             match (value, &mut self.min, &mut self.max) {
                 (value, min, _) if value.lt(min) => *min = value,
@@ -333,9 +360,41 @@ fn analyze_corpus_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), 
 
         fn merge(&mut self, other: Self) {
             let Self { min, max, total } = other;
+
             self.min = self.min.min(min);
             self.max = self.max.max(max);
             self.total += total;
+        }
+    }
+
+    #[derive(Default)]
+    struct Stats {
+        size_stats: NumStats,
+        token_count_stats: NumStats,
+        token_size_stats: NumStats,
+        object_count: u64,
+        // TODO: Store total size (bytes) too?
+        token_count_per_kind: HashMap<TokenKind, u32>,
+    }
+
+    impl Stats {
+        fn merge(&mut self, other: Self) {
+            let Self {
+                size_stats,
+                token_count_stats,
+                token_size_stats,
+                object_count,
+                token_count_per_kind,
+            } = other;
+
+            self.size_stats.merge(size_stats);
+            self.token_count_stats.merge(token_count_stats);
+            self.token_size_stats.merge(token_size_stats);
+            self.object_count += object_count;
+
+            for (k, v) in token_count_per_kind.into_iter() {
+                *self.token_count_per_kind.entry(k).or_default() += v;
+            }
         }
     }
 
@@ -359,10 +418,16 @@ fn analyze_corpus_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), 
         })
     }
 
-    let (size_stats, token_count_stats, object_count) = batched(iter, 4096)
+    let Stats {
+        size_stats,
+        token_count_stats,
+        token_size_stats,
+        object_count,
+        token_count_per_kind,
+    } = batched(iter, 4096)
         .par_bridge()
         .flat_map_iter(|batch| batch)
-        .flat_map(|object_prefix| {
+        .fold(Stats::default, |mut stats, object_prefix| {
             let object_prefix = object_prefix.unwrap();
 
             let object_metadata = object_store
@@ -370,40 +435,38 @@ fn analyze_corpus_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), 
                 .unwrap()
                 .unwrap_or_default();
 
-            let object_data = object_store
+            let Some(object_data) = object_store
                 .get_object_data(&object_prefix, &read_opts)
-                .unwrap()?;
+                .unwrap()
+            else {
+                return stats;
+            };
 
             let object_data = std::str::from_utf8(object_data.as_ref()).unwrap();
 
             let tokens = preprocessor.preprocess(object_data, object_metadata.lang());
 
-            Some((object_data.len() as u64, tokens.token_count() as u64))
-        })
-        .fold(
-            move || (Stats::default(), Stats::default(), 0u64),
-            move |(mut size_stats, mut token_count_stats, mut object_count),
-                  (object_len, token_count)| {
-                size_stats.record(object_len);
-                token_count_stats.record(token_count);
-                object_count += 1;
+            for token in tokens.tokens() {
+                (stats.token_size_stats).record(token.as_normalized().len() as u64);
+                *(stats.token_count_per_kind)
+                    .entry(token.into_kind())
+                    .or_default() += 1;
+            }
 
-                (size_stats, token_count_stats, object_count)
-            },
-        )
-        .reduce(
-            move || (Stats::default(), Stats::default(), 0u64),
-            move |(mut lhs1, mut lhs2, mut lhs3), (rhs1, rhs2, rhs3)| {
-                lhs1.merge(rhs1);
-                lhs2.merge(rhs2);
-                lhs3 += rhs3;
-                (lhs1, lhs2, lhs3)
-            },
-        );
+            stats.size_stats.record(object_data.len() as u64);
+            stats.token_count_stats.record(tokens.token_count() as u64);
+            stats.object_count += 1;
+
+            stats
+        })
+        .reduce(Stats::default, move |mut acc, other| {
+            acc.merge(other);
+            acc
+        });
 
     let size_mean = (size_stats.total as f64) / (object_count as f64);
 
-    let Stats {
+    let NumStats {
         min: size_min,
         max: size_max,
         total: size_total,
@@ -411,28 +474,57 @@ fn analyze_corpus_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), 
 
     let token_count_mean = (token_count_stats.total as f64) / (object_count as f64);
 
-    let Stats {
+    let NumStats {
         min: token_count_min,
         max: token_count_max,
         total: token_count_total,
     } = token_count_stats;
+
+    let token_size_mean = (token_size_stats.total as f64) / (object_count as f64);
+
+    let NumStats {
+        min: token_size_min,
+        max: token_size_max,
+        total: token_size_total,
+    } = token_size_stats;
 
     println!(
         "  Object sizes (uncompressed): min: {size_min} B, mean: {size_mean:.0} B, max: {size_max} B (total: {size_total:.1})",
         size_total = HumanBytes(size_total),
     );
     println!(
-        "  Token counts: min: {token_count_min}, mean: {token_count_mean:.1}, max: {token_count_max} (total: {token_count_total})"
+        "  Token counts per object: min: {token_count_min}, mean: {token_count_mean:.1}, max: {token_count_max} (total: {token_count_total})"
+    );
+    println!(
+        "  Token sizes (normalized): min: {token_size_min} B, mean: {token_size_mean:.1} B, max: {token_size_max} B (total: {token_size_total:.1})",
+        token_size_total = HumanBytes(token_size_total),
     );
     println!(
         "  Approximate corpus compression ratio (including overhead): {ratio:.2}",
         ratio = (size_total as f64) / (approximate_size as f64),
     );
 
+    {
+        // Sort entries for readability.
+        let mut token_count_per_kind = token_count_per_kind.into_iter().collect::<Vec<_>>();
+        token_count_per_kind.sort_unstable_by(|(_, a), (_, b)| a.cmp(b).reverse());
+
+        println!("  Token count per token kind:");
+        println!("      Token kind        %                        Count   ");
+        println!("    -----------------------------------------------------");
+        for (kind, count) in token_count_per_kind {
+            println!(
+                "    {kind:>12}: {proportion} {count}",
+                kind = format!("{kind:?}"),
+                proportion = progress_bar(count as u64, token_count_total, 20, 2),
+            );
+        }
+    }
+
     Ok(())
 }
 
-fn analyze_graph_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), Error<'args>> {
+fn analyze_graph_bucket<'args>(_args: &'args Args, _ctx: &Context) -> Result<(), Error<'args>> {
     todo!()
 }
 
@@ -445,21 +537,22 @@ fn to_store_item_part(str: &str) -> StoreItemPart<'_> {
 /// Renders a progress bar of `n` cells for `x` out of `y` completed,
 /// followed by the percentage. Both are rounded to nearest (halves round up).
 /// Example: progress_bar(5, 10, 10) -> "[#####-----]  50%"
-fn progress_bar(x: u64, y: u64, n: usize) -> String {
+fn progress_bar(x: u64, y: u64, n: usize, precision: usize) -> String {
     // Treat y == 0 as "nothing to do", which we show as complete.
     let (filled, percent) = if y == 0 {
-        (n, 100)
+        (n, 100.)
     } else {
         // Use u128 so intermediate values can't overflow, and clamp x to y.
         let x = x.min(y) as u128;
         let y = y as u128;
-        let filled = ((x * n as u128 + y / 2) / y) as usize;
-        let percent = ((x * 100 + y / 2) / y) as u32;
+        let filled: usize = ((x * n as u128 + y / 2) / y) as usize;
+        let percent: f64 = ((x as f64) * 100f64 + (y as f64) / 2f64) / (y as f64);
         (filled, percent)
     };
 
     let mut s = String::with_capacity(n + 7);
-    s.push_str(&format!("{:>3}% ", percent));
+    let width = 3 + if precision > 0 { precision + 1 } else { 0 };
+    s.push_str(&format!("{:>width$.precision$}% ", percent));
     s.push('[');
     s.extend(std::iter::repeat_n('#', filled));
     s.extend(std::iter::repeat_n('-', n - filled));
