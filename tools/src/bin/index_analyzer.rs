@@ -556,8 +556,9 @@ fn to_store_item_part(str: &str) -> StoreItemPart<'_> {
 }
 
 /// Renders a progress bar of `n` cells for `x` out of `y` completed,
-/// followed by the percentage. Both are rounded to nearest (halves round up).
-/// Example: progress_bar(5, 10, 10) -> "[#####-----]  50%"
+/// preceded by the percentage (shown with `precision` decimals).
+/// Both are rounded to nearest (halves round up).
+/// Example: progress_bar(5, 10, 10, 0) -> " 50% [#####-----]"
 fn progress_bar(x: u64, y: u64, n: usize, precision: usize) -> String {
     // Treat y == 0 as "nothing to do", which we show as complete.
     let (filled, percent) = if y == 0 {
@@ -566,8 +567,11 @@ fn progress_bar(x: u64, y: u64, n: usize, precision: usize) -> String {
         // Use u128 so intermediate values can't overflow, and clamp x to y.
         let x = x.min(y) as u128;
         let y = y as u128;
-        let filled: usize = ((x * n as u128 + y / 2) / y) as usize;
-        let percent: f64 = ((x as f64) * 100f64 + (y as f64) / 2f64) / (y as f64);
+        let filled = ((x * n as u128 + y / 2) / y) as usize;
+
+        // Exact ratio, then round explicitly to `precision` decimals.
+        let scale = 10f64.powi(precision as i32);
+        let percent = ((x as f64) * 100.0 / (y as f64) * scale).round() / scale;
         (filled, percent)
     };
 
