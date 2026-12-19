@@ -40,22 +40,33 @@ macro_rules! env_bool {
 #[macro_export]
 macro_rules! env_usize {
     ($vis:vis $var:ident) => {
-        $vis static $var: LazyLock<Option<usize>> = LazyLock::new(|| {
+        $crate::env_int!($vis $var: usize);
+    };
+
+    ($vis:vis $var:ident, default: $default:expr) => {
+        $crate::env_int!($vis $var: usize, default: $default);
+    };
+}
+
+#[macro_export]
+macro_rules! env_int {
+    ($vis:vis $var:ident: $t:ty) => {
+        $vis static $var: LazyLock<Option<$t>> = LazyLock::new(|| {
             std::env::var(stringify!($var))
-                .map(|s| s.parse::<usize>().unwrap())
+                .map(|s| s.parse::<$t>().unwrap())
                 .ok()
         });
     };
 
-    ($vis:vis $var:ident, default: $default:expr) => {
-        $vis static $var: LazyLock<usize> = LazyLock::new(|| {
+    ($vis:vis $var:ident: $t:ty, default: $default:expr) => {
+        $vis static $var: LazyLock<$t> = LazyLock::new(|| {
             std::env::var(stringify!($var)).map_or_else(
                 |_err| {
                     let default = $default;
                     tracing::info!("`{var}` not configured, using {default:?} as default.", var = stringify!($var));
                     default
                 },
-                |s| s.parse::<usize>().unwrap(),
+                |s| s.parse::<$t>().unwrap(),
             )
         });
     };

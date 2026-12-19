@@ -42,10 +42,10 @@ pub mod prelude {
     pub use crate::{constant, env_usize};
 }
 
-static GLOBAL_SEED: LazyLock<u64> = LazyLock::new(util::random::random_seed);
+env_int!(GLOBAL_SEED: u16, default: util::random::random_seed() as u16);
 
 pub struct RunContext {
-    pub id: u64,
+    pub id: u16,
     pub run_name: Option<String>,
     pub seed: LazyLock<u64>,
     pub addr: std::net::SocketAddr,
@@ -60,7 +60,7 @@ pub struct RunContext {
 impl RunContext {
     pub fn new(cleanup_on_drop: bool) -> Self {
         let run_idx = new_run_idx();
-        let run_id = GLOBAL_SEED.wrapping_add(run_idx as u64);
+        let run_id = GLOBAL_SEED.wrapping_add(run_idx);
 
         Self {
             id: run_id,
@@ -77,7 +77,7 @@ impl RunContext {
     }
 }
 
-pub fn new_data_path(base: impl AsRef<Path>, test_id: u64) -> PathBuf {
+pub fn new_data_path(base: impl AsRef<Path>, test_id: u16) -> PathBuf {
     let path = base.as_ref().join(test_id.to_string());
 
     if !path.exists() {
@@ -87,11 +87,11 @@ pub fn new_data_path(base: impl AsRef<Path>, test_id: u64) -> PathBuf {
     path
 }
 
-pub fn new_empty_data_path(base: impl AsRef<Path>, test_id: u64) -> PathBuf {
+pub fn new_empty_data_path(base: impl AsRef<Path>, test_id: u16) -> PathBuf {
     let path = base.as_ref().join(test_id.to_string());
 
     if path.exists() {
-        std::fs::remove_dir_all(&path).unwrap();
+        panic!("{path:?} already exists. Re-run to get a new seed, you were unlucky.");
     }
 
     std::fs::create_dir_all(&path).unwrap();
@@ -105,9 +105,9 @@ pub fn new_run_idx() -> u16 {
     RUN_COUNTER.fetch_add(1, atomic::Ordering::SeqCst)
 }
 
-pub fn new_raw_run_context() -> (u64, PathGuard) {
+pub fn new_raw_run_context() -> (u16, PathGuard) {
     let run_idx = new_run_idx();
-    let run_id = GLOBAL_SEED.wrapping_add(run_idx as u64);
+    let run_id = GLOBAL_SEED.wrapping_add(run_idx);
 
     let data_path = new_empty_data_path(BENCH_DATA_PATH, run_id);
 
