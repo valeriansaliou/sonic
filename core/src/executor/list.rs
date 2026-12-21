@@ -9,6 +9,28 @@ use super::types::{QuerySearchLimit, QuerySearchOffset};
 use crate::store::StoreItemPart;
 
 impl super::Executor {
+    /// Return one page of external object IDs and the next cursor, if any.
+    /// Each page holds a read lock only for the duration of its scan.
+    pub fn listo(
+        &self,
+        collection: StoreItemPart,
+        bucket: StoreItemPart,
+        limit: QuerySearchLimit,
+        cursor: u32,
+    ) -> Result<(Vec<String>, Option<u32>), ()> {
+        if limit == 0 {
+            return Err(());
+        }
+        let _kv_read_guard = self.kv_pool.lock_read_access();
+        let Some(kv_store) = self.kv_pool.acquire(false, collection, None, |_| {})? else {
+            return Ok((Vec::new(), None));
+        };
+        executor_kv_lock_read!(kv_store);
+        kv_store
+            .access_read_only(bucket)
+            .list_objects(limit, cursor)
+    }
+
     pub fn list(
         &self,
         collection: StoreItemPart,

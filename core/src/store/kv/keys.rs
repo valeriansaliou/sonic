@@ -59,6 +59,14 @@ impl KvStoreKey {
         ])
     }
 
+    /// Decode the route of a key returned by a RocksDB iterator.
+    pub(super) fn route(key: &[u8]) -> Result<u32, ()> {
+        let [_, _, _, _, _, a, b, c, d] = *key else {
+            return Err(());
+        };
+        Ok(u32::from_le_bytes([a, b, c, d]))
+    }
+
     /// Prefix format: `[idx<1B> | bucket<4B>]`
     pub(super) fn into_prefix(self) -> [u8; 5] {
         [self.0[0], self.0[1], self.0[2], self.0[3], self.0[4]]

@@ -398,6 +398,31 @@ impl<'a> KvStoreActionReadOnly<'a> {
         }
     }
 
+    /// Scan only this bucket's reverse mappings, without loading term lists.
+    pub fn list_objects(&self, limit: u16, cursor: u32) -> Result<(Vec<String>, Option<u32>), ()> {
+        let start = KvStoreKey::iid_to_oid(&self.bucket, cursor.into());
+        let mut options = rocksdb::ReadOptions::default();
+        options.set_iterate_range(rocksdb::PrefixRange(start.into_prefix()));
+        options.fill_cache(false);
+        let mut iter = self.store.database.raw_iterator_opt(options);
+        iter.seek(start);
+
+        let mut objects = Vec::new();
+        while let Some((key, value)) = iter.item() {
+            if objects.len() == usize::from(limit) {
+                // Resume at the first unread key. IIDs are little-endian, so the
+                // next key in RocksDB order need not be the previous IID + 1.
+                return Ok((objects, Some(KvStoreKey::route(key)?)));
+            }
+            objects.push(str::from_utf8(value).map_err(|_| ())?.to_owned());
+            iter.next();
+        }
+        // A failed read must never look like a completed scan.
+        iter.status()
+            .map_err(|error| tracing::error!(%error, "listing object IDs"))?;
+        Ok((objects, None))
+    }
+
     /// IID-to-OID mapper
     ///
     /// [IDX=3] ((iid)) ~> ((oid))
