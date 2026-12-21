@@ -105,10 +105,7 @@ _The Sonic Channel Ingest mode is used for altering the search index (push, pop 
 * `COUNTC`: Count buckets in a collection (syntax: `COUNT <collection>`; time complexity: `O(1)`)
 * `COUNTB`: Count objects in a bucket (syntax: `COUNT <collection> <bucket>`; time complexity: `O(1)`)
 * `COUNTO`: Count indexed terms in an object (syntax: `COUNT <collection> <bucket> <object>`; time complexity: `O(1)`)
-* `LISTO`: List object IDs in a bucket with `LISTO <collection> <bucket> [LIMIT(<count>)]? [CURSOR(<cursor>)]?`. Each page costs one seek and a scan of at most `<count>` objects plus one lookahead.
-  * Omit `CURSOR` on the first request. The reply is `RESULT <cursor> [<object> ...]`. Pass the returned decimal cursor unchanged to the next request for the same collection and bucket. Process the objects on the final page even when the cursor is `END`. An empty bucket returns `RESULT END`.
-  * For example, after `LISTO messages inbox LIMIT(2)` returns `RESULT 3 msg:a msg:b`, send `LISTO messages inbox LIMIT(2) CURSOR(3)` to continue. A reply of `RESULT END msg:c` completes the scan.
-  * IDs are in storage order. Each page reads the current index, so concurrent changes can affect which objects a scan sees. Start a new scan after replacing or flushing the bucket.
+* `LISTO`: List object IDs in a bucket (syntax: `LISTO <collection> <bucket> [LIMIT(<count>)]? [CURSOR(<cursor>)]?`; reply: `RESULT <cursor> [<object> ...]` with `END` as the final cursor)
 * `FLUSHC`: Flush all indexed data from a collection (syntax: `FLUSHC <collection>`; time complexity: `O(1)`)
 * `FLUSHB`: Flush all indexed data from a bucket in a collection (syntax: `FLUSHB <collection> <bucket>`; time complexity: `O(N)` where `N` is the number of bucket objects)
 * `FLUSHO`: Flush all indexed data from an object in a bucket in collection (syntax: `FLUSHO <collection> <bucket> <object>`; time complexity: `O(1)`)
