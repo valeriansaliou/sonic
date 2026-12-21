@@ -5,9 +5,9 @@
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
 use crate::channel::{ChannelMode, SonicChannel};
-use crate::options::Lang;
 #[cfg(feature = "experimental-api")]
 use crate::options::New;
+use crate::options::{Cursor, Lang, Limit};
 use crate::util::errors::io_error_invalid_data;
 use crate::util::{impl_channel_structs, impl_fns, make_command};
 
@@ -122,6 +122,56 @@ impl_fns!(
                 data.parse::<usize>()
                     .map(|n| acc + n)
                     .map_err(io_error_invalid_data)
+            },
+        )
+    }
+);
+
+// MARK: LISTO
+
+pub trait ListObjectsOption: std::fmt::Display + Sync {}
+
+impl ListObjectsOption for Limit {}
+impl ListObjectsOption for Cursor {}
+
+#[derive(Debug)]
+pub struct ObjectPage {
+    pub next: Option<Cursor>,
+    pub objects: Vec<Box<str>>,
+}
+
+impl_fns!(
+    #[doc = "List the first page of object IDs in a bucket."]
+    fn listo(
+        &self,
+        collection: impl AsRef<str>,
+        bucket: impl AsRef<str>,
+    ) -> std::io::Result<ObjectPage> {
+        self.listo_with_options(collection, bucket, &[])
+    }
+);
+
+impl_fns!(
+    #[doc = "List object IDs, passing the previous page's cursor to resume."]
+    fn listo_with_options<'a>(
+        &self,
+        collection: impl AsRef<str>,
+        bucket: impl AsRef<str>,
+        options: &[&'a dyn ListObjectsOption],
+    ) -> std::io::Result<ObjectPage> {
+        self.inner.send(
+            make_command!("LISTO {} {}", collection, bucket; options: options),
+            Discriminant::Result,
+            |data| {
+                let (cursor, objects) = data.split_once(' ').unwrap_or((data, ""));
+                let next = match cursor {
+                    "END" => None,
+                    value => Some(Cursor(value.parse().map_err(io_error_invalid_data)?)),
+                };
+                Ok(ObjectPage {
+                    next,
+                    objects: crate::events::parse_string_vec_naive(objects),
+                })
             },
         )
     }
