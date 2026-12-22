@@ -77,8 +77,8 @@ static BACKUP_FST_PATH: &str = "fst";
 
 pub static COMMANDS_MODE_SEARCH: &[&str] = &["QUERY", "SUGGEST", "LIST", "PING", "HELP", "QUIT"];
 pub static COMMANDS_MODE_INGEST: &[&str] = &[
-    "PUSH", "POP", "COUNT", "COUNTC", "COUNTB", "COUNTO", "FLUSHC", "FLUSHB", "FLUSHO", "PING",
-    "HELP", "QUIT",
+    "PUSH", "POP", "COUNT", "COUNTC", "COUNTB", "COUNTO", "LISTO", "FLUSHC", "FLUSHB", "FLUSHO",
+    "PING", "HELP", "QUIT",
 ];
 #[rustfmt::skip]
 pub static COMMANDS_MODE_CONTROL: &[&str] = &[
@@ -952,6 +952,47 @@ impl ChannelCommandIngest {
                 "COUNTB <collection> <bucket>",
             )),
         }
+    }
+
+    pub fn dispatch_listo(
+        mut parts: SplitWhitespace,
+        ctx: &ChannelMessageModeIngest,
+    ) -> ChannelResult {
+        let (Some(collection), Some(bucket)) = (parts.next(), parts.next()) else {
+            return Err(ChannelCommandError::InvalidFormat(
+                "LISTO <collection> <bucket> [LIMIT(<count>)]? [CURSOR(<cursor>)]?",
+            ));
+        };
+        let (collection, bucket) = StoreItemBuilder::from_depth_2(collection, bucket)
+            .map_err(|error| ChannelCommandError::InvalidArgument(format!("{error:?}")))?;
+
+        let config = &ctx.executor.app_conf.search;
+        let (mut limit, mut cursor) = (config.list_limit_default, 0);
+        while let Some(meta) = ChannelCommandBase::parse_next_meta_parts(&mut parts) {
+            let (key, value) =
+                meta.map_err(|(k, v)| ChannelCommandBase::make_error_invalid_meta_key(k, v))?;
+            let invalid = |_| ChannelCommandBase::make_error_invalid_meta_value(key, value);
+            match key {
+                "LIMIT" => limit = value.parse().map_err(invalid)?,
+                "CURSOR" => cursor = value.parse().map_err(invalid)?,
+                _ => return Err(ChannelCommandBase::make_error_invalid_meta_key(key, value)),
+            }
+        }
+        if limit == 0 || limit > config.list_limit_maximum {
+            return Err(ChannelCommandError::PolicyReject(
+                "LIMIT out of minimum/maximum bounds",
+            ));
+        }
+
+        ChannelCommandBase::commit_result_operation(|| {
+            let (objects, next) = ctx.executor.listo(collection, bucket, limit, cursor)?;
+            let mut result = next.map_or_else(|| "END".to_owned(), |iid| iid.to_string());
+            for object in objects {
+                result.push(' ');
+                result.push_str(&object);
+            }
+            Ok(Some(result))
+        })
     }
 
     pub fn dispatch_counto(

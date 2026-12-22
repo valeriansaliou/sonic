@@ -105,6 +105,7 @@ _The Sonic Channel Ingest mode is used for altering the search index (push, pop 
 * `COUNTC`: Count buckets in a collection (syntax: `COUNT <collection>`; time complexity: `O(1)`)
 * `COUNTB`: Count objects in a bucket (syntax: `COUNT <collection> <bucket>`; time complexity: `O(1)`)
 * `COUNTO`: Count indexed terms in an object (syntax: `COUNT <collection> <bucket> <object>`; time complexity: `O(1)`)
+* `LISTO`: List object IDs in a bucket (syntax: `LISTO <collection> <bucket> [LIMIT(<count>)]? [CURSOR(<cursor>)]?`; reply: `RESULT <cursor> [<object> ...]` with `END` as the final cursor)
 * `FLUSHC`: Flush all indexed data from a collection (syntax: `FLUSHC <collection>`; time complexity: `O(1)`)
 * `FLUSHB`: Flush all indexed data from a bucket in a collection (syntax: `FLUSHB <collection> <bucket>`; time complexity: `O(N)` where `N` is the number of bucket objects)
 * `FLUSHO`: Flush all indexed data from an object in a bucket in collection (syntax: `FLUSHO <collection> <bucket> <object>`; time complexity: `O(1)`)
