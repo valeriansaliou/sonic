@@ -166,6 +166,9 @@ pub struct ChannelConfig {
     #[serde(default, deserialize_with = "sonic::util::serde::env_var::opt_str")]
     pub auth_password: Option<String>,
 
+    #[serde(default, deserialize_with = "sonic::util::serde::env_var::opt_str")]
+    pub backup_path: Option<String>,
+
     #[deprecated(since = "1.6.0", note = "Use `search` instead of `channel.search`")]
     #[serde(default)]
     pub search: Option<back_compat::ChannelSearchConfig>,

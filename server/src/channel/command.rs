@@ -1173,8 +1173,8 @@ impl ChannelCommandControl {
                         Ok(vec![ChannelCommandResponse::Ok])
                     }
                     "backup" => {
-                        match (data_part, last_part) {
-                            (Some(path), None) => {
+                        match (data_part.or(ctx.backup_path), last_part) {
+                            (Some(path), None) if !path.trim().is_empty() => {
                                 // Proceed KV + FST backup
                                 let path = Path::new(path);
 

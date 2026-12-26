@@ -188,7 +188,7 @@ _The Sonic Channel Control mode is used for administration purposes. Once in thi
 **⏩ Syntax terminology:**
 
 * `<action>`: action to be triggered (available actions: `consolidate`, `backup`, `restore`);
-* `<data>`: additional data to provide to the action (required for: `backup`, `restore`);
+* `<data>`: directory path for `backup` or `restore`. Only `backup` can omit the path when `channel.backup_path` is configured;
 * `<manual>`: help manual to be shown (available manuals: `commands`);
 
 **⬇️ Control flow example (via `telnet`):**

@@ -44,6 +44,7 @@ fn trigger_consolidate() {
 fn trigger_backup() {
     let ctx = start_empty(|command| {
         command
+            .env_remove("SONIC_CHANNEL__BACKUP_PATH")
             .env("SONIC_STORE__FST__GRAPH__CONSOLIDATE_AFTER", "3600")
             .env("SONIC_STORE__FST__POOL__INACTIVE_AFTER", "3700")
             .env("SONIC_STORE__KV__DATABASE__FLUSH_AFTER", "3600")
@@ -65,6 +66,7 @@ fn trigger_backup() {
     }
 
     // NOTE: Nothing was pushed yet, so the store directories do not exist.
+    assert!(trigger_default_backup(&control).is_err());
     () = control
         .trigger_backup(backup_path.to_str().unwrap())
         .unwrap();
@@ -87,6 +89,36 @@ fn trigger_backup() {
     assert!(std::fs::read_dir(&kv_backups[0]).unwrap().next().is_some());
 
     std::fs::remove_dir_all(&backup_path).unwrap();
+}
+
+fn trigger_default_backup(control: &SonicChannelControlBlocking) -> std::io::Result<()> {
+    control.send(
+        sonic_client::make_command!("TRIGGER backup"),
+        sonic_client::control::Discriminant::Ok,
+        |_| Ok(()),
+    )
+}
+
+#[test]
+fn trigger_backup_to_configured_path() {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("configured backup");
+    if path.exists() {
+        std::fs::remove_dir_all(&path).unwrap();
+    }
+    let ctx = start_empty(|command| command.env("SONIC_CHANNEL__BACKUP_PATH", &path));
+    let multiplexer = SonicMultiplexer::new().unwrap();
+    let ingest =
+        SonicChannelIngestBlocking::connect(ctx.addr, "SecretPassword", &multiplexer).unwrap();
+    let control =
+        SonicChannelControlBlocking::connect(ctx.addr, "SecretPassword", &multiplexer).unwrap();
+    ingest
+        .push("collection", "bucket", "object", "foo bar")
+        .unwrap();
+
+    trigger_default_backup(&control).unwrap();
+    assert!(std::fs::read_dir(path.join("kv")).unwrap().next().is_some());
+    assert!(path.join("fst").is_dir());
+    std::fs::remove_dir_all(path).unwrap();
 }
 
 #[test]
