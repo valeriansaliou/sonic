@@ -219,7 +219,7 @@ impl std::fmt::Display for StoreTermHash {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Self(n) = self;
 
-        write!(f, "<{n:x}>")
+        write!(f, "<{n:0>8x}>")
     }
 }
 
