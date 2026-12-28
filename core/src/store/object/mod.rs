@@ -259,11 +259,11 @@ impl<'a> ObjectRepository<'a> {
     ) {
         use zerocopy::IntoBytes as _;
 
-        batch.put(keys::object_data_key(&self.bucket, oid, fragment_oid), text);
         batch.put(
             keys::object_metadata_key(&self.bucket, oid, fragment_oid),
             metadata.as_bytes(),
         );
+        batch.put(keys::object_data_key(&self.bucket, oid, fragment_oid), text);
     }
 
     /// Appends text to an object.
@@ -280,11 +280,11 @@ impl<'a> ObjectRepository<'a> {
     ) {
         use zerocopy::IntoBytes as _;
 
-        batch.merge(keys::object_data_key(&self.bucket, oid, fragment_oid), text);
         batch.put(
             keys::object_metadata_key(&self.bucket, oid, fragment_oid),
             metadata.as_bytes(),
         );
+        batch.merge(keys::object_data_key(&self.bucket, oid, fragment_oid), text);
     }
 
     pub fn get_object_original(
@@ -449,8 +449,8 @@ pub mod keys {
             //   Object store index structure. It’s considered the source of truth in
             //   Sonic v2, we must keep it backward compatible.
             crate::util::impl_int_enum!(pub(crate) ObjectStoreObjectDiscriminator(pub(crate) u8):
-                Data (DATA) = 0,
-                Metadata (METADATA) = 1,
+                Data (DATA) = 19,
+                Metadata (METADATA) = 13,
                 Fragment (FRAGMENT) = 2,
             );
         }
@@ -461,8 +461,8 @@ pub mod keys {
             //   Object store index structure. It’s considered the source of truth in
             //   Sonic v2, we must keep it backward compatible.
             crate::util::impl_int_enum!(pub(crate) ObjectStoreFragmentDiscriminator(pub(crate) u8):
-                Data (DATA) = 0,
-                Metadata (METADATA) = 1,
+                Data (DATA) = 31,
+                Metadata (METADATA) = 25,
             );
         }
     }
