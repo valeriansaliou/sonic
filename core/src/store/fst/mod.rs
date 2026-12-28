@@ -20,7 +20,7 @@ use regex_syntax::escape as regex_escape;
 
 use crate::config::FstStoreConfig;
 use crate::lexer::ranges::LexerRegexRange;
-use crate::{AttachResult as _, Context as _, fields};
+use crate::{AttachResult as _, Context as _, Leveled as _, fields};
 
 use super::generic::*;
 
@@ -712,6 +712,11 @@ impl<'a> FstRepository<'a> {
         } else {
             false
         }
+    }
+
+    pub fn size_on_disk(&self) -> Result<u64, crate::Error> {
+        let path = (self.store.config).store_path(&self.store.target, FstStorePathMode::Permanent);
+        path.metadata().map(|meta| meta.len()).as_error()
     }
 }
 
