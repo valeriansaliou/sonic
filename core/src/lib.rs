@@ -40,6 +40,7 @@ pub mod util;
 pub use rocksdb;
 pub use tracing_error;
 pub use whatlang;
+pub use zerocopy;
 
 pub use self::config::Config;
 pub use self::error::{
