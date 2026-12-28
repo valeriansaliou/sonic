@@ -39,7 +39,7 @@ pub mod prelude {
     pub use crate::util::logging::{LoggingOptions, init_logging};
     pub use crate::util::random;
     pub use crate::{Ingestable, RunContext, new_empty_data_path, new_raw_run_context};
-    pub use crate::{constant, env_usize};
+    pub use crate::{constant, env_bool, env_usize};
 }
 
 env_int!(GLOBAL_SEED: u16, default: util::random::random_seed() as u16);

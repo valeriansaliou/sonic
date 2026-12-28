@@ -24,6 +24,8 @@ static NSHARDS: LazyLock<usize> = LazyLock::new(|| {
 
 crate::env_usize!(FRAGMENT_LEN);
 
+crate::env_bool!(INDEX_AS_OBJECTS, default: false);
+
 env_usize!(PIPELINE_SIZE_CMDS, default: 100);
 env_usize!(PIPELINE_SIZE_BYTES);
 
@@ -160,6 +162,8 @@ fn main() {
             SonicChannelIngestBlocking::connect(ctx.addr, SONIC_BENCH_PASSWORD, &multiplexer)
                 .unwrap();
 
+        let index_as_objects = *INDEX_AS_OBJECTS;
+
         ingest
             .pipeline(
                 items_iter(*FRAGMENT_LEN),
@@ -177,7 +181,15 @@ fn main() {
                     let text_len = item.text.len();
                     let bucket = bucket(idx, nbuckets);
 
-                    (
+                    let res = if index_as_objects {
+                        sonic.push_with_options(
+                            COLLECTION,
+                            bucket,
+                            format!("{}:{}", item.id, item.fragment_id),
+                            item.text,
+                            &[&Lang("eng"), &NoIndex],
+                        )
+                    } else {
                         sonic.pushf_with_options(
                             COLLECTION,
                             bucket,
@@ -185,10 +197,10 @@ fn main() {
                             item.fragment_id.to_string(),
                             item.text,
                             &[&Lang("eng"), &NoIndex],
-                        ),
-                        item.id,
-                        text_len,
-                    )
+                        )
+                    };
+
+                    (res, item.id, text_len)
                 },
                 |_id, res, text_len| {
                     object_counter += 1;
