@@ -14,10 +14,13 @@ use rayon::iter::{ParallelBridge as _, ParallelIterator};
 use sonic::lexer::lexing::TokenKind;
 use sonic::lexer::preprocessor::Preprocessor;
 use sonic::rocksdb;
+use sonic::store::fst::{self, FstStorePool};
 use sonic::store::kv::{self, KvStorePool};
-use sonic::store::object::{self, ObjectStorePool};
+use sonic::store::object::{self, FragmentMetadata, ObjectStorePool};
 use sonic::store::rocksdb::GenericRocksDbStoreExt;
 use sonic::store::{Bucket, StoreItemPart};
+use sonic::zerocopy::FromBytes;
+use sonic_server::util::itertools::Itertools;
 use sonic_tools::util::formatting::HumanBytes;
 
 struct Args<'a> {
@@ -29,6 +32,7 @@ struct Context {
     config: sonic::Config,
     kv_pool: KvStorePool,
     object_pool: ObjectStorePool,
+    fst_pool: FstStorePool,
 }
 
 fn main() -> ExitCode {
@@ -73,6 +77,7 @@ OPTION:
     // TODO: Support analyzing all collections.
     declare_commands!(
         dump_index_levels: "Dumps RocksDB levels for the KV store (index).",
+        dump_corpus_levels: "Dumps RocksDB levels for the Object store (corpus).",
         analyze_index_bucket: "Reports the uncompressed size of each type of key.",
         analyze_corpus_bucket: "Reports statsabout the corpus (token count, length, etc.).",
         analyze_graph_bucket: "Reports info about the word graph (FST)",
@@ -150,13 +155,21 @@ OPTION:
     Arc::get_mut(&mut sonic_config.store.kv).unwrap().path = index_path;
     Arc::get_mut(&mut sonic_config.store.fst).unwrap().path = graph_path;
 
-    let kv_pool = kv::KvStorePool::new(Arc::clone(&sonic_config.store.kv));
-    let object_pool = object::ObjectStorePool::new(Arc::clone(&sonic_config.store.object));
+    let kv_pool = KvStorePool::new(Arc::clone(&sonic_config.store.kv));
+    let object_pool = ObjectStorePool::new(Arc::clone(&sonic_config.store.object));
+    let fst_pool = FstStorePool::new(
+        Arc::clone(&sonic_config.store.fst),
+        fst::FstRepositoryConfig {
+            prefix_matching_enabled: true,
+            fuzzy_matching_enabled: true,
+        },
+    );
 
     let ctx = Context {
         config: sonic_config,
         kv_pool,
         object_pool,
+        fst_pool,
     };
 
     fn run<'args>(
@@ -218,6 +231,19 @@ fn dump_index_levels<'args>(args: &'args Args, ctx: &Context) -> Result<(), Erro
     Ok(())
 }
 
+fn dump_corpus_levels<'args>(args: &'args Args, ctx: &Context) -> Result<(), Error<'args>> {
+    let collection = args.collection;
+
+    let Some(kv_store) = ctx.object_pool.acquire(false, collection, None).unwrap() else {
+        return Err(Error::MissingCollection(collection));
+    };
+    let kv_store = kv_store.read().unwrap();
+
+    kv_store.dump_levels();
+
+    Ok(())
+}
+
 fn analyze_index_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), Error<'args>> {
     let collection = args.collection;
     let Some(bucket) = args.bucket else {
@@ -236,15 +262,21 @@ fn analyze_index_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), E
         values: NumStats,
     }
 
-    let mut size_per_key_variant: HashMap<kv::keys::KeyVariant, VariantStats> = HashMap::new();
+    let mut size_per_variant_all_cfs: HashMap<kv::keys::KeyVariant, VariantStats> = HashMap::new();
 
     // Heap holds (value_len, key); Reverse makes the smallest value_len sit at the top.
     const LARGE_KEY_MAX_COUNT: usize = 10;
     let mut heap: BinaryHeap<Reverse<(usize, Box<[u8]>)>> =
         BinaryHeap::with_capacity(LARGE_KEY_MAX_COUNT + 1);
 
+    #[allow(clippy::type_complexity)]
+    let mut compression_ratio_per_cf: Vec<(
+        &'static str,
+        (f32, Vec<(kv::keys::KeyVariant, u64)>),
+    )> = Vec::new();
+
     for &cf in kv::CF_NAMES {
-        let Some(mut kv_iter) = kv_store.keys(cf, kv::keys::bucket_range(&bucket)) else {
+        let Some(mut kv_iter) = kv_store.iter(Some(cf), kv::keys::bucket_range(&bucket)) else {
             eprintln!("  Column family {cf:?} is missing, ignoring.");
             continue;
         };
@@ -255,15 +287,22 @@ fn analyze_index_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), E
             return Err(Error::MissingBucket(bucket));
         }
 
+        let mut size_per_variant = [0u64; 11];
+
         while let Some((key, value)) = kv_iter.item() {
             let key_variant = kv::keys::KeyVariant::try_from(key).unwrap();
 
             // println!("  - {key:?} ({key_variant:?}): {value:?}");
 
-            let stats = size_per_key_variant.entry(key_variant).or_default();
+            let stats = size_per_variant_all_cfs.entry(key_variant).or_default();
             stats.count += 1;
             stats.keys.record(key.len() as u64);
             stats.values.record(value.len() as u64);
+
+            let variant_total_size =
+                &mut size_per_variant[kv_key_variant_to_index(key_variant) as usize];
+            *variant_total_size += key.len() as u64;
+            *variant_total_size += value.len() as u64;
 
             if heap.len() < LARGE_KEY_MAX_COUNT {
                 heap.push(Reverse((value.len(), Box::from(key))));
@@ -277,12 +316,30 @@ fn analyze_index_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), E
 
             kv_iter.next();
         }
+
+        let cf_size: u64 = size_per_variant.iter().sum();
+        let size_compressed = kv_store.approximate_size(Some(cf)).unwrap();
+        let compression_ratio = ((cf_size as f64) / (size_compressed as f64)) as f32;
+
+        let size_per_variant_flat = size_per_variant
+            .into_iter()
+            .enumerate()
+            .flat_map(|(idx, size)| {
+                if size > 0 {
+                    Some((kv_key_variant_from_index(idx), size))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+
+        compression_ratio_per_cf.push((cf, (compression_ratio, size_per_variant_flat)));
     }
 
-    let total_size_keys = (size_per_key_variant.values())
+    let total_size_keys = (size_per_variant_all_cfs.values())
         .map(|stats| stats.keys.total)
         .sum::<u64>();
-    let total_size_values = (size_per_key_variant.values())
+    let total_size_values = (size_per_variant_all_cfs.values())
         .map(|stats| stats.values.total)
         .sum::<u64>();
     let total_size = total_size_keys + total_size_values;
@@ -295,12 +352,12 @@ fn analyze_index_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), E
 
     {
         // Sort entries for stable summaries.
-        let mut size_per_key_variant = size_per_key_variant.into_iter().collect::<Vec<_>>();
+        let mut size_per_key_variant = size_per_variant_all_cfs.into_iter().collect::<Vec<_>>();
         size_per_key_variant.sort_unstable_by_key(|(k, _)| (*k) as u8);
 
         println!("  Sizes per key type:");
         println!(
-            "               Key type     %                        Total      Keys        Values    "
+            "               Key type     % (values only)          Total      Keys        Values    "
         );
         println!(
             "    ----------------------------------------------------------------------------------"
@@ -326,7 +383,7 @@ fn analyze_index_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), E
             println!(
                 "    {variant:>19}: {proportion} {size_human:>#5.1} ({size_keys_human:>#5.1} + {size_values_human:>#5.1})\t(elems: {count}, size: {size}, size_keys: {size_keys} ({size_keys_min}–{size_keys_max}), size_values: {size_values} ({size_values_min}–{size_values_max}))",
                 variant = format!("{variant:?}"),
-                proportion = progress_bar(size, total_size, 20, 0),
+                proportion = progress_bar(size_values, total_size_values, 20, 0),
                 size_human = HumanBytes(size),
                 size_keys_human = HumanBytes(size_keys),
                 size_values_human = HumanBytes(size_values),
@@ -343,6 +400,22 @@ fn analyze_index_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), E
                 proportion = progress_bar(size, max_size, 20, 2),
                 size_human = HumanBytes(size),
                 key_pretty = kv::keys::debug_print(&key).unwrap(),
+            );
+        }
+
+        println!("  Compression ratios per cf (note that RocksDB always encodes keys as deltas):");
+        let cf_width: usize = compression_ratio_per_cf
+            .iter()
+            .map(|(k, _)| k.len())
+            .max()
+            .unwrap();
+        for (cf, (compression_ratio, size_per_variant)) in compression_ratio_per_cf {
+            println!(
+                "    {cf:>cf_width$}: {compression_ratio:.1} ({})",
+                size_per_variant
+                    .into_iter()
+                    .map(|(variant, size)| format!("{variant:?} {:.1}", HumanBytes(size)))
+                    .join(", ")
             );
         }
     }
@@ -369,12 +442,14 @@ fn analyze_corpus_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), 
     // PERF: Async I/O is unnecessary: we have a high throughput.
     read_opts.set_async_io(false);
 
-    eprintln!("  Note that the current implementation ignores fragments.");
-
     let bucket_range = object::keys::bucket_range(&bucket);
 
     let approximate_size = object_store
-        .approximate_size_range(rocksdb::Range::new(&bucket_range.start, &bucket_range.end));
+        .approximate_size_range(
+            None,
+            rocksdb::Range::new(&bucket_range.start, &bucket_range.end),
+        )
+        .unwrap();
 
     println!(
         "  Approximate corpus size (compressed): {approximate_size:.1}",
@@ -444,32 +519,57 @@ fn analyze_corpus_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), 
         .fold(Stats::default, |mut stats, object_prefix| {
             let object_prefix = object_prefix.unwrap();
 
-            let object_metadata = object_store
-                .get_object_metadata(&object_prefix, &read_opts)
-                .unwrap()
-                .unwrap_or_default();
+            let mut iter = object_store
+                .iter(Some("default"), object::keys::object_range(object_prefix))
+                .unwrap();
+            iter.seek_to_first();
 
-            let Some(object_data) = object_store
-                .get_object_data(&object_prefix, &read_opts)
-                .unwrap()
-            else {
-                return stats;
-            };
+            while iter.valid() {
+                let metadata = {
+                    let (key, value) = iter.item().unwrap();
 
-            let object_data = std::str::from_utf8(object_data.as_ref()).unwrap();
+                    if matches!(
+                        *key.last().unwrap(),
+                        object::keys::discriminators::object::METADATA
+                            | object::keys::discriminators::fragment::METADATA
+                    ) {
+                        let meta = FragmentMetadata::read_from_bytes(value).unwrap();
 
-            let tokens = preprocessor.preprocess(object_data, object_metadata.lang());
+                        iter.next();
 
-            for token in tokens.tokens() {
-                (stats.token_size_stats).record(token.as_normalized().len() as u64);
-                *(stats.token_count_per_kind)
-                    .entry(token.into_kind())
-                    .or_default() += 1;
+                        meta
+                    } else {
+                        FragmentMetadata::default()
+                    }
+                };
+
+                let (key, value) = iter.item().unwrap();
+
+                match *key.last().unwrap() {
+                    object::keys::discriminators::object::DATA
+                    | object::keys::discriminators::fragment::DATA => {
+                        let data = std::str::from_utf8(value).unwrap();
+
+                        let tokens = preprocessor.preprocess(data, metadata.lang());
+
+                        for token in tokens.tokens() {
+                            (stats.token_size_stats).record(token.as_normalized().len() as u64);
+                            *(stats.token_count_per_kind)
+                                .entry(token.into_kind())
+                                .or_default() += 1;
+                        }
+
+                        stats.size_stats.record(data.len() as u64);
+                        stats.token_count_stats.record(tokens.token_count() as u64);
+                        stats.object_count += 1;
+                    }
+                    object::keys::discriminators::object::METADATA
+                    | object::keys::discriminators::fragment::METADATA => unreachable!(),
+                    _ => unreachable!(),
+                }
+
+                iter.next();
             }
-
-            stats.size_stats.record(object_data.len() as u64);
-            stats.token_count_stats.record(tokens.token_count() as u64);
-            stats.object_count += 1;
 
             stats
         })
@@ -478,7 +578,12 @@ fn analyze_corpus_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), 
             acc
         });
 
-    let size_mean = (size_stats.total as f64) / (object_count as f64);
+    if size_stats.total == 0 {
+        println!("  Corpus is empty.");
+        return Ok(());
+    }
+
+    let size_mean = mean(size_stats.total, object_count);
 
     let NumStats {
         min: size_min,
@@ -486,7 +591,7 @@ fn analyze_corpus_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), 
         total: size_total,
     } = size_stats;
 
-    let token_count_mean = (token_count_stats.total as f64) / (object_count as f64);
+    let token_count_mean = mean(token_count_stats.total, object_count);
 
     let NumStats {
         min: token_count_min,
@@ -494,7 +599,7 @@ fn analyze_corpus_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), 
         total: token_count_total,
     } = token_count_stats;
 
-    let token_size_mean = (token_size_stats.total as f64) / (object_count as f64);
+    let token_size_mean = mean(token_size_stats.total, object_count);
 
     let NumStats {
         min: token_size_min,
@@ -538,8 +643,38 @@ fn analyze_corpus_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), 
     Ok(())
 }
 
-fn analyze_graph_bucket<'args>(_args: &'args Args, _ctx: &Context) -> Result<(), Error<'args>> {
-    todo!()
+fn analyze_graph_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), Error<'args>> {
+    let collection = args.collection;
+    let Some(bucket) = args.bucket else {
+        return Err(Error::NeedBucket);
+    };
+
+    let Some(fst_store) = ctx.fst_pool.acquire(collection, bucket, None).unwrap() else {
+        return Err(Error::MissingCollection(collection));
+    };
+    let fst_store = fst_store.read().unwrap();
+    let fst_repo = fst_store.to_repository();
+
+    let graph_file_len = fst_repo.size_on_disk().unwrap();
+    println!("  Graph size on disk: {:.1}", HumanBytes(graph_file_len));
+
+    let word_count = fst_repo.count_words();
+    println!("  Word count: {word_count}");
+
+    let words = fst_repo.list_words(word_count, 0).unwrap();
+    let mut word_len_stats = NumStats::default();
+    for word in words {
+        word_len_stats.record(word.len() as u64);
+    }
+    let mean_word_len = mean(word_len_stats.total, word_count as u64);
+    println!(
+        "  Word lengths: min: {min}, mean: {mean_word_len:.1}, max: {max} (total = {total:.1})",
+        min = word_len_stats.min,
+        max = word_len_stats.max,
+        total = HumanBytes(word_len_stats.total),
+    );
+
+    Ok(())
 }
 
 // MARK: Utilities
@@ -612,4 +747,43 @@ fn progress_bar(x: u64, y: u64, n: usize, precision: usize) -> String {
     s.extend(std::iter::repeat_n('-', n - filled));
     s.push(']');
     s
+}
+
+fn kv_key_variant_to_index(value: kv::keys::KeyVariant) -> u8 {
+    use kv::keys::KeyVariant;
+    match value {
+        KeyVariant::ObjectOidToIid => 0,
+        KeyVariant::FragmentOidToIid => 1,
+        KeyVariant::ObjectIidToOid => 2,
+        KeyVariant::FragmentIidToOid => 3,
+        KeyVariant::ObjectIidToTerms => 4,
+        KeyVariant::TermToFragments => 5,
+        KeyVariant::FragmentIidIncr => 6,
+        KeyVariant::ObjectFragmentCount => 7,
+        KeyVariant::TermToObjects => 8,
+        KeyVariant::ObjectIidIncr => 9,
+        KeyVariant::ObjectCount => 10,
+    }
+}
+
+fn kv_key_variant_from_index(index: usize) -> kv::keys::KeyVariant {
+    use kv::keys::KeyVariant;
+    match index {
+        0 => KeyVariant::ObjectOidToIid,
+        1 => KeyVariant::FragmentOidToIid,
+        2 => KeyVariant::ObjectIidToOid,
+        3 => KeyVariant::FragmentIidToOid,
+        4 => KeyVariant::ObjectIidToTerms,
+        5 => KeyVariant::TermToFragments,
+        6 => KeyVariant::FragmentIidIncr,
+        7 => KeyVariant::ObjectFragmentCount,
+        8 => KeyVariant::TermToObjects,
+        9 => KeyVariant::ObjectIidIncr,
+        10 => KeyVariant::ObjectCount,
+        _ => unreachable!(),
+    }
+}
+
+fn mean(total: u64, count: u64) -> f64 {
+    (total as f64) / (count as f64)
 }
