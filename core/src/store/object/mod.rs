@@ -191,6 +191,39 @@ impl ObjectStore {
             Err(error) => Err(crate::error!(error.to_string()).into()),
         }
     }
+
+    pub fn get_fragment_data<'a>(
+        &'a self,
+        fragment_prefix: &[u8],
+        opts: &rocksdb::ReadOptions,
+    ) -> Result<Option<impl AsRef<[u8]> + use<'a>>, rocksdb::Error> {
+        let mut key = Vec::with_capacity(fragment_prefix.len() + 1);
+        key.extend_from_slice(fragment_prefix);
+        key.push(keys::discriminators::fragment::DATA);
+
+        self.database().get_pinned_opt(key, opts)
+    }
+
+    pub fn get_fragment_metadata(
+        &self,
+        fragment_prefix: &[u8],
+        opts: &rocksdb::ReadOptions,
+    ) -> Result<Option<FragmentMetadata>, crate::Error> {
+        use zerocopy::FromBytes as _;
+
+        let mut key = Vec::with_capacity(fragment_prefix.len() + 1);
+        key.extend_from_slice(fragment_prefix);
+        key.push(keys::discriminators::fragment::METADATA);
+
+        let Some(bytes) = self.database().get_pinned_opt(key, opts)? else {
+            return Ok(None);
+        };
+
+        match FragmentMetadata::read_from_bytes(&bytes) {
+            Ok(meta) => Ok(Some(meta)),
+            Err(error) => Err(crate::error!(error.to_string()).into()),
+        }
+    }
 }
 
 // MARK: - Repository

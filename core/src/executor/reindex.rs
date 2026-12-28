@@ -429,7 +429,7 @@ fn index_object(
             let fragment_prefix: Vec<u8> = fragment_prefix?;
             // println!("{:02x?}", fragment_prefix);
 
-            let data = match object_store.get_object_data(&fragment_prefix, &read_opts) {
+            let data = match object_store.get_fragment_data(&fragment_prefix, &read_opts) {
                 Ok(Some(data)) => data,
                 Ok(None) => {
                     tracing::warn!("Fragment has no data: {fragment_prefix:02x?}");
@@ -561,7 +561,7 @@ fn index_fragment(
     sst_writer.assign_fragment_iid(bucket, object_oid, object_iid, fragment_oid, fragment_iid);
 
     let metadata = object_store
-        .get_object_metadata(&fragment_prefix, read_opts)
+        .get_fragment_metadata(&fragment_prefix, read_opts)
         .unwrap_or_else(|error| {
             crate::log!(error);
             // Ignore the error. It’s not that important if we don’t find the metadata.
