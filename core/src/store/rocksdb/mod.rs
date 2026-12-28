@@ -17,7 +17,6 @@ use crate::Leveled;
 use crate::config::RocksDbDatabaseConfig;
 use crate::store::Bucket;
 use crate::store::generic::GenericStore;
-use crate::store::kv::CF_NAMES;
 use crate::{AttachResult as _, Context as _};
 
 pub(crate) use self::util::Direction;
@@ -178,13 +177,17 @@ pub trait GenericRocksDbStoreExt {
 
     fn dump_levels(&self);
 
-    fn approximate_size(&self) -> u64;
+    fn approximate_size(&self, cf: Option<&str>) -> Result<u64, crate::Error>;
 
-    fn approximate_size_range(&self, range: rocksdb::Range) -> u64;
-
-    fn keys(
+    fn approximate_size_range(
         &self,
-        cf: &str,
+        cf: Option<&str>,
+        range: rocksdb::Range,
+    ) -> Result<u64, crate::Error>;
+
+    fn iter(
+        &self,
+        cf: Option<&str>,
         range: impl rocksdb::IterateBounds,
     ) -> Option<rocksdb::DBRawIterator<'_>>;
 }
@@ -208,27 +211,40 @@ impl<Store: GenericRocksDbStore> GenericRocksDbStoreExt for Store {
     }
 
     fn dump_levels(&self) {
-        if Self::kind() != "KV" {
-            return;
-        }
-
         let db = self.database();
 
-        for &cf in CF_NAMES {
-            let Some(cf_handle) = db.cf_handle(cf) else {
-                continue;
-            };
+        // TODO: Move this to store implementations.
+        if Self::kind() == "KV" {
+            for &cf in crate::store::kv::CF_NAMES {
+                let Some(cf_handle) = db.cf_handle(cf) else {
+                    continue;
+                };
 
-            println!("cf: {cf}");
+                println!("cf: {cf}");
+
+                // Per-level file counts and sizes
+                if let Ok(Some(stats)) = db.property_value_cf(cf_handle, "rocksdb.levelstats") {
+                    let stats = stats.replace("\n", "\n  ");
+                    println!("  {stats}");
+                }
+
+                // Full stats, including compaction stats
+                if let Ok(Some(stats)) = db.property_value_cf(cf_handle, "rocksdb.stats") {
+                    let stats = stats.replace("\n", "\n  ");
+                    println!("  {stats}");
+                }
+            }
+        } else if Self::kind() == "Object" {
+            println!("default:");
 
             // Per-level file counts and sizes
-            if let Ok(Some(stats)) = db.property_value_cf(cf_handle, "rocksdb.levelstats") {
+            if let Ok(Some(stats)) = db.property_value("rocksdb.levelstats") {
                 let stats = stats.replace("\n", "\n  ");
                 println!("  {stats}");
             }
 
             // Full stats, including compaction stats
-            if let Ok(Some(stats)) = db.property_value_cf(cf_handle, "rocksdb.stats") {
+            if let Ok(Some(stats)) = db.property_value("rocksdb.stats") {
                 let stats = stats.replace("\n", "\n  ");
                 println!("  {stats}");
             }
@@ -245,25 +261,44 @@ impl<Store: GenericRocksDbStore> GenericRocksDbStoreExt for Store {
         }
     }
 
-    fn approximate_size(&self) -> u64 {
+    fn approximate_size(&self, cf: Option<&str>) -> Result<u64, crate::Error> {
         let start_key = &[u8::MIN];
         // NOTE: Second byte is the first byte of a bucket ID, which cannot
         //   contain `u8::MAX`, so we’re fine.
         let end_key = &[u8::MAX, u8::MAX];
 
-        self.approximate_size_range(rocksdb::Range::new(start_key, end_key))
+        self.approximate_size_range(cf, rocksdb::Range::new(start_key, end_key))
     }
 
-    fn approximate_size_range(&self, range: rocksdb::Range) -> u64 {
-        self.database()
-            .get_approximate_sizes(&[range])
-            .into_iter()
-            .sum()
-    }
-
-    fn keys(
+    fn approximate_size_range(
         &self,
-        cf: &str,
+        cf: Option<&str>,
+        range: rocksdb::Range,
+    ) -> Result<u64, crate::Error> {
+        let db = self.database();
+
+        let cf_handle = cf
+            .map(|cf| {
+                db.cf_handle(cf).ok_or_else(|| {
+                    crate::Error::from(crate::error!("Column family {cf:?} not found."))
+                })
+            })
+            .transpose()?;
+
+        let iter = if let Some(cf_handle) = cf_handle {
+            db.get_approximate_sizes_cf(cf_handle, &[range])
+        } else {
+            db.get_approximate_sizes(&[range])
+        };
+
+        let size = iter.into_iter().sum();
+
+        Ok(size)
+    }
+
+    fn iter(
+        &self,
+        cf: Option<&str>,
         range: impl rocksdb::IterateBounds,
     ) -> Option<rocksdb::DBRawIterator<'_>> {
         let mut readopts = rocksdb::ReadOptions::default();
@@ -276,9 +311,13 @@ impl<Store: GenericRocksDbStore> GenericRocksDbStoreExt for Store {
 
         let db = self.database();
 
-        let cf_handle = db.cf_handle(cf)?;
+        let cf_handle = cf.map(|cf| db.cf_handle(cf))?;
 
-        Some(db.raw_iterator_cf_opt(cf_handle, readopts))
+        if let Some(cf_handle) = cf_handle {
+            Some(db.raw_iterator_cf_opt(cf_handle, readopts))
+        } else {
+            Some(db.raw_iterator_opt(readopts))
+        }
     }
 }
 
