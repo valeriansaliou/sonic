@@ -432,35 +432,35 @@ pub mod keys {
     use crate::store::{Bucket, GenericOid, ITEM_PART_MAX_LEN_ERROR};
 
     #[allow(dead_code)]
-    pub(super) mod discriminators {
-        pub(crate) mod bucket {
+    pub mod discriminators {
+        pub mod bucket {
             // WARN: Don’t change values here, it would break the index! Only add new cases.
             // NOTE: There’s only one case for now, but it’s there to future-proof the
             //   Object store index structure. It’s considered the source of truth in
             //   Sonic v2, we must keep it backward compatible.
-            crate::util::impl_int_enum!(pub(crate) ObjectStoreBucketDiscriminator(pub(crate) u8):
+            crate::util::impl_int_enum!(pub(crate) ObjectStoreBucketDiscriminator(pub u8):
                 Object (OBJECT) = 0,
             );
         }
 
-        pub(crate) mod object {
+        pub mod object {
             // WARN: Don’t change values here, it would break the index! Only add new cases.
             // NOTE: There’s only one case for now, but it’s there to future-proof the
             //   Object store index structure. It’s considered the source of truth in
             //   Sonic v2, we must keep it backward compatible.
-            crate::util::impl_int_enum!(pub(crate) ObjectStoreObjectDiscriminator(pub(crate) u8):
+            crate::util::impl_int_enum!(pub(crate) ObjectStoreObjectDiscriminator(pub u8):
                 Data (DATA) = 19,
                 Metadata (METADATA) = 13,
                 Fragment (FRAGMENT) = 2,
             );
         }
 
-        pub(crate) mod fragment {
+        pub mod fragment {
             // WARN: Don’t change values here, it would break the index! Only add new cases.
             // NOTE: There’s only one case for now, but it’s there to future-proof the
             //   Object store index structure. It’s considered the source of truth in
             //   Sonic v2, we must keep it backward compatible.
-            crate::util::impl_int_enum!(pub(crate) ObjectStoreFragmentDiscriminator(pub(crate) u8):
+            crate::util::impl_int_enum!(pub(crate) ObjectStoreFragmentDiscriminator(pub u8):
                 Data (DATA) = 31,
                 Metadata (METADATA) = 25,
             );
@@ -479,6 +479,16 @@ pub mod keys {
 
     pub fn bucket_range(bucket: &Bucket) -> std::ops::Range<Vec<u8>> {
         let start = bucket_prefix(bucket);
+
+        let mut end = Vec::clone(&start);
+        // SAFETY: We’ve already pushed at least one byte.
+        *end.last_mut().unwrap() += 1;
+
+        start..end
+    }
+
+    pub fn object_range(object_prefix: Vec<u8>) -> std::ops::Range<Vec<u8>> {
+        let start = object_prefix;
 
         let mut end = Vec::clone(&start);
         // SAFETY: We’ve already pushed at least one byte.
