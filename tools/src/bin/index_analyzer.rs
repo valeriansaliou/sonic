@@ -287,7 +287,7 @@ fn analyze_index_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), E
         .sum::<u64>();
     let total_size = total_size_keys + total_size_values;
     println!(
-        "  Total size: {size_human:.1} ({size_keys_human:.1} + {size_values_human:.1}) (total: {total_size}, keys: {total_size_keys}, values: {total_size_values})",
+        "  Total size: {size_human:>#.1} ({size_keys_human:>#.1} + {size_values_human:>#.1}) (total: {total_size}, keys: {total_size_keys}, values: {total_size_values})",
         size_human = HumanBytes(total_size),
         size_keys_human = HumanBytes(total_size_keys),
         size_values_human = HumanBytes(total_size_values),
@@ -324,7 +324,7 @@ fn analyze_index_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), E
             let size = size_keys + size_values;
 
             println!(
-                "    {variant:>19}: {proportion} {size_human:>5.1} ({size_keys_human:>5.1} + {size_values_human:>5.1})\t(elems: {count}, size: {size}, size_keys: {size_keys} ({size_keys_min}–{size_keys_max}), size_values: {size_values} ({size_values_min}–{size_values_max}))",
+                "    {variant:>19}: {proportion} {size_human:>#5.1} ({size_keys_human:>#5.1} + {size_values_human:>#5.1})\t(elems: {count}, size: {size}, size_keys: {size_keys} ({size_keys_min}–{size_keys_max}), size_values: {size_values} ({size_values_min}–{size_values_max}))",
                 variant = format!("{variant:?}"),
                 proportion = progress_bar(size, total_size, 20, 0),
                 size_human = HumanBytes(size),
@@ -339,7 +339,7 @@ fn analyze_index_bucket<'args>(args: &'args Args, ctx: &Context) -> Result<(), E
         for (size, key) in large_keys.into_iter().map(|v| v.0) {
             let size = size as u64;
             println!(
-                "    {proportion} {size_human:>5.1}: {key_pretty}",
+                "    {proportion} {size_human:>#5.1}: {key_pretty}",
                 proportion = progress_bar(size, max_size, 20, 2),
                 size_human = HumanBytes(size),
                 key_pretty = kv::keys::debug_print(&key).unwrap(),
