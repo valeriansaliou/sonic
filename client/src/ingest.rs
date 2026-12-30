@@ -118,7 +118,7 @@ impl Default for PipeliningOptions {
     }
 }
 
-impl self::LowLevelChannel {
+impl LowLevelChannel {
     fn pipeline<Item, ItemId: std::fmt::Debug, CallbackPayload, T>(
         &mut self,
         mut items: impl Iterator<Item = Item>,
@@ -133,8 +133,8 @@ impl self::LowLevelChannel {
             items: &mut It,
             cmd_buffer: &mut VecDeque<(ItemId, u64, oneshot::Receiver<T>, P)>,
             in_flight_bytes: &mut u64,
-            channel: &self::LowLevelChannel,
-            action: impl Fn(&self::LowLevelChannel, It::Item) -> (ChannelResult<T>, ItemId, P),
+            channel: &LowLevelChannel,
+            action: impl Fn(&LowLevelChannel, It::Item) -> (ChannelResult<T>, ItemId, P),
         ) -> Result<(), Box<dyn std::error::Error>> {
             // Make sure we queue at least one command, otherwise we end up
             // not pipelining at all…
@@ -250,13 +250,12 @@ impl self::LowLevelChannel {
 }
 
 #[cfg(feature = "sync")]
-impl self::BlockingChannel {
+impl BlockingChannel {
     pub fn pipeline<Item, ItemId: std::fmt::Debug, CallbackPayload, T>(
         &mut self,
         items: impl Iterator<Item = Item>,
         pipelining_options: PipeliningOptions,
-        action: impl Fn(&self::LowLevelChannel, Item) -> (ChannelResult<T>, ItemId, CallbackPayload)
-        + Copy,
+        action: impl Fn(&LowLevelChannel, Item) -> (ChannelResult<T>, ItemId, CallbackPayload) + Copy,
         callback: impl FnMut(ItemId, T, CallbackPayload) -> Result<(), Box<dyn std::error::Error>>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         self.inner
@@ -264,7 +263,7 @@ impl self::BlockingChannel {
     }
 }
 
-impl self::LowLevelChannel {
+impl LowLevelChannel {
     fn push_with_options_inner(
         &self,
         id1: impl AsRef<str>,
@@ -521,7 +520,7 @@ impl_fns!(
     pub fn send<T>(
         &self,
         command: crate::Command,
-        discriminant: self::Discriminant,
+        discriminant: Discriminant,
         parse: impl Fn(&str) -> std::io::Result<T> + Send + 'static,
     ) -> std::io::Result<T> {
         self.inner.send(command, discriminant, parse)

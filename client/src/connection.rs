@@ -11,7 +11,7 @@ use crate::multiplexer::SonicConnectionTrait;
 use crate::transport::Transport;
 use crate::{COMMAND_QUEUE_SIZE, Command};
 
-pub struct SonicConnection<T, Discriminant> {
+pub(crate) struct SonicConnection<T, Discriminant> {
     stream: T,
 
     parse_line: Box<dyn Fn(&str) -> std::io::Result<(Discriminant, &str)> + Send>,
@@ -23,7 +23,7 @@ pub struct SonicConnection<T, Discriminant> {
 }
 
 impl<T, D> SonicConnection<T, D> {
-    pub fn new(
+    pub(crate) fn new(
         stream: T,
         parse_line: impl Fn(&str) -> std::io::Result<(D, &str)> + Send + 'static,
     ) -> (Self, crossbeam_channel::Sender<Task<D>>) {

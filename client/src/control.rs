@@ -216,7 +216,7 @@ impl_fns!(
     pub fn send<T>(
         &self,
         command: crate::Command,
-        discriminant: self::Discriminant,
+        discriminant: Discriminant,
         parse: impl Fn(&str) -> std::io::Result<T> + Send + 'static,
     ) -> std::io::Result<T> {
         self.inner.send(command, discriminant, parse)

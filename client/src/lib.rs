@@ -4,7 +4,29 @@
 // Copyright: 2026, Rémi Bardon <remi@remibardon.name>
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
-#![allow(clippy::type_complexity)]
+#![deny(
+    clippy::all,
+    dead_code,
+    unnameable_types,
+    unreachable_pub,
+    unstable_features,
+    unused_imports,
+    unused_qualifications
+)]
+#![warn(
+    clippy::inline_always, // Do not use unless benchmarked (explicit allow).
+)]
+#![allow(
+    clippy::collapsible_if, // Style preference.
+    clippy::explicit_auto_deref, // Style preference.
+    clippy::needless_as_bytes, // Style preference. Better make those things explicit.
+    clippy::needless_borrow, // Style preference.
+    clippy::needless_borrows_for_generic_args, // Style preference.
+    clippy::type_complexity, // Hard to avoid.
+)]
+#![cfg_attr(test, allow(
+    clippy::identity_op, // For tests readability.
+))]
 
 //! Documentation in progress. See examples.
 //!
@@ -43,6 +65,7 @@ pub use time;
 pub use crate::channel::Command;
 #[cfg(not(feature = "raw-api"))]
 pub(crate) use crate::channel::Command;
+pub use crate::channel::{ChannelResult, SonicChannel};
 pub use crate::events::{ChannelInfo, ServerInfo};
 pub use crate::multiplexer::SonicMultiplexer;
 

@@ -376,7 +376,7 @@ impl_fns!(
     pub fn send<T>(
         &self,
         command: crate::Command,
-        discriminant: self::Discriminant,
+        discriminant: Discriminant,
         parse: impl Fn(&str) -> std::io::Result<T> + Send + 'static,
     ) -> std::io::Result<T> {
         self.inner.send(command, discriminant, parse)
@@ -389,8 +389,8 @@ impl_fns!(
     pub fn send_async<T>(
         &self,
         command: crate::Command,
-        discriminant1: impl Into<self::Discriminant>,
-        make_discriminant2: impl FnOnce(&str) -> self::Discriminant + Send + Sync + 'static,
+        discriminant1: impl Into<Discriminant>,
+        make_discriminant2: impl FnOnce(&str) -> Discriminant + Send + Sync + 'static,
         parse: impl Fn(&str) -> std::io::Result<T> + Send + 'static,
     ) -> std::io::Result<T> {
         self.inner.send_async(command, discriminant1, make_discriminant2, parse)

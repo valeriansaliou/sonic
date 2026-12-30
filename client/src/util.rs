@@ -5,7 +5,7 @@
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
 pub(crate) mod errors {
-    pub fn io_error_invalid_data<E: Into<Box<dyn std::error::Error + Send + Sync>>>(
+    pub(crate) fn io_error_invalid_data<E: Into<Box<dyn std::error::Error + Send + Sync>>>(
         error: E,
     ) -> std::io::Error {
         std::io::Error::new(std::io::ErrorKind::InvalidData, error)

@@ -13,17 +13,19 @@ use std::time::Duration;
 use crate::SEND_TIMEOUT;
 use crate::SonicMultiplexer;
 use crate::connection::PendingTask;
-use crate::connection::Task;
-use crate::connection::{self, SonicConnection};
+use crate::connection::{SonicConnection, Task};
 use crate::events::{self, ChannelInfo, ServerInfo};
 use crate::transport::Transport;
 use crate::util::errors::io_error_invalid_data;
 
 pub type ChannelResult<T> = std::io::Result<oneshot::Receiver<T>>;
 
-pub trait Discriminant: std::fmt::Debug + Clone + Eq + std::hash::Hash + Send + 'static {}
+pub(crate) trait Discriminant:
+    std::fmt::Debug + Clone + Eq + std::hash::Hash + Send + 'static
+{
+}
 
-pub trait ChannelMode {
+pub(crate) trait ChannelMode {
     type Discriminant: Discriminant;
 
     fn name() -> &'static str;
@@ -55,10 +57,11 @@ pub trait ChannelMode {
 /// but for better discoverability, better docs and separation of concern it
 /// exposes wrappers (e.g. `SonicChannelIngestSync`, `SonicChannelSearchAsync`,
 /// etc.).
+#[allow(private_bounds, reason = "Not extensible")]
 pub struct SonicChannel<Mode: ChannelMode> {
     pub server_info: ServerInfo,
     pub channel_info: ChannelInfo,
-    dispatcher_tx: crossbeam_channel::Sender<connection::Task<Mode::Discriminant>>,
+    dispatcher_tx: crossbeam_channel::Sender<Task<Mode::Discriminant>>,
     poll_waker: Arc<mio::Waker>,
     is_closed: bool,
     pub(crate) last_command_len: LastCommandLenRegister,
@@ -67,6 +70,7 @@ pub struct SonicChannel<Mode: ChannelMode> {
     pub(crate) recv_timeout: RwLock<Duration>,
 }
 
+#[allow(private_bounds, reason = "Not extensible")]
 impl<Mode: ChannelMode + 'static> SonicChannel<Mode> {
     #[doc(alias = "new")]
     pub fn connect<T: Transport + 'static>(
@@ -124,8 +128,8 @@ impl<Mode: ChannelMode + 'static> SonicChannel<Mode> {
     /// udpate `last_command_len`.
     fn dispatch(
         &self,
-        task: connection::Task<Mode::Discriminant>,
-    ) -> Result<(), crossbeam_channel::SendTimeoutError<connection::Task<Mode::Discriminant>>> {
+        task: Task<Mode::Discriminant>,
+    ) -> Result<(), crossbeam_channel::SendTimeoutError<Task<Mode::Discriminant>>> {
         self.last_command_len.register(&task.command);
 
         self.dispatcher_tx.send_timeout(task, SEND_TIMEOUT)
@@ -350,7 +354,7 @@ impl<Mode: ChannelMode + 'static> SonicChannel<Mode> {
                                 // NOTE: We can have a very short timeout here
                                 //   as a value is guaranteed to have already
                                 //   arrived (by construction).
-                                .recv_timeout(std::time::Duration::from_millis(10))
+                                .recv_timeout(Duration::from_millis(10))
                                 .unwrap_or_else(|error| {
                                     Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, error))
                                 });

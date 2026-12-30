@@ -5,7 +5,6 @@
 // License: Mozilla Public License v2.0 (MPL v2.0)
 
 use std::collections::HashSet;
-use std::str::FromStr;
 
 use crate::logging::*;
 use crate::util::errors::io_error_invalid_data;
@@ -13,7 +12,7 @@ use crate::util::errors::io_error_invalid_data;
 /// Parses a string slice into substrings by simply splitting on spaces. This
 /// would break if results are quoted and contain spaces, but it’s sufficient
 /// for situations like parsing `EVENT QUERY` results.
-pub fn parse_string_vec_naive(line: &str) -> Vec<Box<str>> {
+pub(crate) fn parse_string_vec_naive(line: &str) -> Vec<Box<str>> {
     if line.is_empty() {
         return Vec::with_capacity(0);
     }
@@ -31,11 +30,11 @@ pub fn parse_string_vec_naive(line: &str) -> Vec<Box<str>> {
 
 // MARK: CONNECTED
 
-pub struct Connected {
-    pub server_info: ServerInfo,
+pub(crate) struct Connected {
+    pub(crate) server_info: ServerInfo,
 }
 
-impl FromStr for Connected {
+impl std::str::FromStr for Connected {
     type Err = std::io::Error;
 
     fn from_str(line: &str) -> Result<Self, Self::Err> {
