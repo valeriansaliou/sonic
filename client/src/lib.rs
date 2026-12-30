@@ -58,6 +58,7 @@ mod multiplexer;
 // Re-export some dependencies which are part of the public API.
 pub use bytes;
 pub use mio;
+pub use oneshot;
 #[cfg(feature = "experimental-api")]
 pub use time;
 
