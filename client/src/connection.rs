@@ -99,7 +99,7 @@ impl<D: Discriminant> Tasks<D> {
             if cond(&pending) {
                 // Re-queue dequeued tasks.
                 while let Some(pending) = dequeued.pop_back() {
-                    dequeued.push_front(pending);
+                    self.pending.push_front(pending);
                 }
 
                 return Some(pending);
