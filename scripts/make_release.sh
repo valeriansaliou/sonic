@@ -89,7 +89,8 @@ replace() {
   local pattern="s@${find}@${replace//$'\n'/\\n}@gm"
 
   # Make `perl` exit with code 1 if no substitution was applied.
-  pattern="$(printf '$changed ||= %s;\nEND { exit !$changed }' "${pattern}")"
+  # NOTE: `||=` would skip all substitutions after the first line that matches.
+  pattern="$(printf '$changed += %s;\nEND { exit !$changed }' "${pattern}")"
 
   perl -i -pe "$pattern" "$file" || { log_error "Pattern '$find' did not match anything in '$file')."; return 1; }
 }
