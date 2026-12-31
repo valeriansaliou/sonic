@@ -328,6 +328,7 @@ impl ChannelHandle {
             .on(stream, message_slice),
             ChannelMode::Control => ChannelMessageModeControl {
                 executor: &self.executor,
+                backup_path: self.app_conf.channel.backup_path.as_deref(),
             }
             .on(stream, message_slice),
         }

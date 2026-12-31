@@ -38,6 +38,7 @@ pub struct ChannelMessageModeIngest<'this> {
 }
 pub struct ChannelMessageModeControl<'this> {
     pub executor: &'this Executor,
+    pub backup_path: Option<&'this str>,
 }
 
 const COMMAND_ELAPSED_MILLIS_SLOW_WARN: u128 = 50;

@@ -27,6 +27,7 @@ Under `[channel]`:
 * `inet` (type: _string_, allowed: IPv4 / IPv6 + port, default: `[::1]:1491`) — Host and TCP port Sonic Channel should listen on
 * `tcp_timeout` (type: _integer_, allowed: seconds, default: `300`) — Timeout of idle/dead client connections to Sonic Channel
 * `auth_password` (type: _string_, allowed: password values, default: none) — Authentication password required to connect to the channel (optional but recommended)
+* `backup_path` (type: _string_, default: none) — Directory used by `TRIGGER backup` when the client omits the path. An explicit path takes precedence. This does not affect `TRIGGER restore`.
 
 `channel.search` has been deprecated in favor of `search`, but it’s kept as an alias for
 backward compatibility reasons.
@@ -153,7 +154,7 @@ Under `[store.fst]`:
 ## Environment variables interpolation
 
 Some configuration keys —namely `server.log_level`, `channel.inet`,
-`channel.auth_password`, `store.kv.path` and `store.fst.path`— support
+`channel.auth_password`, `channel.backup_path`, `store.kv.path` and `store.fst.path`— support
 environment variable interpolation. If you set `"${env.SECRET}"` for one of
 those keys, the value will be expanded from the `SECRET` environment variable.
 
