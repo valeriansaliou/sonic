@@ -159,7 +159,8 @@ impl<T: Transport, D: Discriminant> SonicConnectionTrait for SonicConnection<T, 
                     continue 'process_lines;
                 };
 
-                (task.callback)(Err(std::io::Error::other(args)))
+                (task.callback)(Err(std::io::Error::other(args)));
+                continue 'process_lines;
             }
 
             let (discriminant, data) = match (self.parse_line)(line) {
@@ -212,5 +213,99 @@ impl<T: Transport, D: Discriminant> SonicConnectionTrait for SonicConnection<T, 
 impl<T: Transport, D> AsMut<mio::net::TcpStream> for SonicConnection<T, D> {
     fn as_mut(&mut self) -> &mut mio::net::TcpStream {
         self.stream.as_mut()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use bytes::{Bytes, BytesMut};
+
+    use super::*;
+
+    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    struct TestDiscriminant;
+
+    impl Discriminant for TestDiscriminant {}
+
+    struct MockTransport {
+        lines: VecDeque<Bytes>,
+    }
+
+    impl AsMut<mio::net::TcpStream> for MockTransport {
+        fn as_mut(&mut self) -> &mut mio::net::TcpStream {
+            unimplemented!("not used in drain_reads unit test")
+        }
+    }
+
+    impl Transport for MockTransport {
+        type Lines<'a> = std::collections::vec_deque::IntoIter<Bytes>;
+
+        fn connect(_addr: std::net::SocketAddr) -> std::io::Result<Self> {
+            unimplemented!()
+        }
+
+        fn read_lines(&mut self) -> std::io::Result<Self::Lines<'_>> {
+            Ok(std::mem::take(&mut self.lines).into_iter())
+        }
+
+        fn read_line_sync(&mut self) -> std::io::Result<String> {
+            unimplemented!()
+        }
+
+        fn write_with<R>(&mut self, _write: impl FnOnce(&mut BytesMut) -> R) -> R {
+            unimplemented!()
+        }
+
+        fn write_line(&mut self, _line: impl AsRef<[u8]>) {}
+
+        fn has_buffered_writes(&self) -> bool {
+            false
+        }
+
+        fn flush_writes(&mut self) -> std::io::Result<usize> {
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn err_response_does_not_fall_through_to_parse_line() {
+        let transport = MockTransport {
+            lines: VecDeque::from([Bytes::from_static(b"ERR unknown_command")]),
+        };
+
+        let parse_line_calls = Arc::new(AtomicUsize::new(0));
+        let parse_line_calls_clone = Arc::clone(&parse_line_calls);
+
+        let (mut conn, tx) = SonicConnection::new(transport, move |line| {
+            parse_line_calls_clone.fetch_add(1, Ordering::SeqCst);
+            Err(std::io::Error::other(format!(
+                "unexpected parse_line call for {line:?}"
+            )))
+        });
+
+        let callback_saw_err = Arc::new(AtomicBool::new(false));
+        let callback_saw_err_clone = Arc::clone(&callback_saw_err);
+
+        tx.send(Task {
+            command: Command::from("BOGUS"),
+            discriminant: TestDiscriminant,
+            callback: Box::new(move |res| match res {
+                Err(err) => {
+                    assert_eq!(err.to_string(), "unknown_command");
+                    callback_saw_err_clone.store(true, Ordering::SeqCst);
+                }
+                Ok(_) => panic!("expected Err response"),
+            }),
+        })
+        .unwrap();
+
+        conn.flush_writes().unwrap();
+        conn.drain_reads().unwrap();
+
+        assert!(callback_saw_err.load(Ordering::SeqCst));
+        assert_eq!(parse_line_calls.load(Ordering::SeqCst), 0);
     }
 }
