@@ -79,8 +79,25 @@ impl super::Executor {
                         if count_popped > 0 {
                             let mut batch = WriteBatch::default();
 
+                            let tokens = UniqueBy::new_with_hasher(
+                                input.tokens(),
+                                Token::hash,
+                                NoopU32HasherBuilder,
+                            );
+
                             if remaining_terms.is_empty() {
                                 tracing::info!("nuke whole bucket for pop executor");
+
+                                // Pop terms only used by this IID from FST graph
+                                for token in tokens {
+                                    if iid_terms_hashes.contains(&token.hash())
+                                        && let Ok(Some(term_iids)) =
+                                            kv_action.get_term_to_iids(token.hash())
+                                        && term_iids.iter().all(|cur_iid| cur_iid == &iid)
+                                    {
+                                        fst_store.pop_word(token.as_normalized());
+                                    }
+                                }
 
                                 // Flush bucket (batch operation, as it is shared w/ other \
                                 //   executors)
@@ -92,12 +109,6 @@ impl super::Executor {
                                 );
                             } else {
                                 tracing::info!("nuke only certain terms for pop executor");
-
-                                let tokens = UniqueBy::new_with_hasher(
-                                    input.tokens(),
-                                    Token::hash,
-                                    NoopU32HasherBuilder,
-                                );
 
                                 // Nuke IID in Term-to-IIDs list
                                 for token in tokens {
