@@ -403,7 +403,6 @@ fn index_object(
         //     object_metadata.lang(),
         // );
 
-        let todo = "Don’t index per-object";
         process_fragment(
             object_data,
             &object_metadata,
