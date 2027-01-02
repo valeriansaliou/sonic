@@ -29,6 +29,16 @@ impl<'a> std::fmt::Display for Lang<'a> {
     }
 }
 
+/// Opaque continuation returned by LISTO.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cursor(pub u32);
+
+impl std::fmt::Display for Cursor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "CURSOR({})", self.0)
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Offset(pub usize);
 

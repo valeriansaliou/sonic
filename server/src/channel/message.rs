@@ -208,6 +208,7 @@ impl<'this> ChannelMessageMode for ChannelMessageModeIngest<'this> {
             "COUNTC" => ChannelCommandIngest::dispatch_countc,
             "COUNTB" => ChannelCommandIngest::dispatch_countb,
             "COUNTO" => ChannelCommandIngest::dispatch_counto,
+            "LISTO" => ChannelCommandIngest::dispatch_listo,
             "FLUSHC" => ChannelCommandIngest::dispatch_flushc,
             "FLUSHB" => ChannelCommandIngest::dispatch_flushb,
             "FLUSHO" => ChannelCommandIngest::dispatch_flusho,
