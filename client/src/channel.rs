@@ -445,9 +445,11 @@ impl std::fmt::Debug for Command {
                 f.write_str(content)?;
             } else {
                 // Split long content and add ellipses.
-                f.write_str(&content[..CONTEXT_SIZE])?;
-                write!(f, "…[{} bytes]…", (content.len() - CONTEXT_SIZE * 2))?;
-                f.write_str(&content[(content.len() - CONTEXT_SIZE)..])?;
+                let start_end = content.floor_char_boundary(CONTEXT_SIZE);
+                let tail_start = content.ceil_char_boundary(content.len() - CONTEXT_SIZE);
+                f.write_str(&content[..start_end])?;
+                write!(f, "…[{} bytes]…", tail_start - start_end)?;
+                f.write_str(&content[tail_start..])?;
             }
 
             // Print suffix.
@@ -470,7 +472,7 @@ fn split_on_whitespace(s: &str, n: usize) -> (&str, &str) {
     // Make sure we slice at a char boundary.
     let end = s.ceil_char_boundary(n);
 
-    let start = (s.char_indices())
+    let start = (s[..end].char_indices())
         .take_while(|(_, c)| c.is_ascii_whitespace())
         .last()
         .map_or(0, |(i, c)| i + c.len_utf8());
@@ -497,7 +499,13 @@ fn split_on_whitespace(s: &str, n: usize) -> (&str, &str) {
     } else {
         // Fallback to UTF-8 boundary if no whitespace exists.
         // SAFETY: We can safely unwrap here, as `s` cannot be empty.
-        let i = s[..end].char_indices().last().unwrap().0;
+        let mut i = s[..end].char_indices().last().unwrap().0;
+
+        // Avoid splitting an escape sequence (e.g. `\"` or `\\`) across chunks.
+        let trailing_escapes = s[..i].bytes().rev().take_while(|&b| b == b'\\').count();
+        if trailing_escapes % 2 == 1 && i > 1 {
+            i -= 1;
+        }
 
         s.split_at(i)
     }
@@ -562,5 +570,23 @@ mod tests {
             split_on_whitespace(text, 27),
             (r"A list:\n\nAcaciapora", r"\nAcalepha\nAcanthastrea\nAcanthocyathus")
         );
+
+        // Leading whitespace longer than `n` must not panic with `start > end`.
+        assert_eq!(split_on_whitespace("     a", 3), ("  ", "   a"));
+
+        // Fallback split without whitespace must not sever an escape sequence.
+        assert_eq!(split_on_whitespace(r#"abc\"def"#, 5), ("abc", r#"\"def"#));
+        assert_eq!(split_on_whitespace(r"abc\\def", 5), ("abc", r"\\def"));
+    }
+
+    #[test]
+    fn test_command_debug_multibyte_utf8() {
+        let cmd = Command::new(Box::from(r#"PUSH c b o "我来到北京清华大学""#), 12, 1);
+        let formatted = format!("{cmd:?}");
+        assert!(
+            formatted.starts_with(r#"PUSH c b o "我来到…["#),
+            "{formatted}"
+        );
+        assert!(formatted.ends_with(r#"bytes]…华大学""#), "{formatted}");
     }
 }
