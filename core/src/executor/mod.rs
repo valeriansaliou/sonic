@@ -31,6 +31,7 @@ use crate::Context as _;
 
 pub use push::PushOptions;
 pub use query::{MatchWithSnippets, QueryOptions, QueryResult, QuerySnippetsConfig};
+pub use reindex::ReindexOptions;
 pub use types::*;
 
 pub struct Executor<'a> {

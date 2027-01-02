@@ -43,6 +43,11 @@ const STORE_CREATED: &str = "Store should have been created.";
 
 // TODO: Factor all of this with existing KV store code.
 
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ReindexOptions {
+    pub parallelism: Option<usize>,
+}
+
 impl<'a> super::Executor<'a> {
     /// Sequentially runs [`sonic::Executor::reindexc`] for all collections.
     #[tracing::instrument(level = "info", skip_all)]
@@ -54,7 +59,11 @@ impl<'a> super::Executor<'a> {
         level = "info",
         skip_all, fields(?collection),
     )]
-    pub fn reindexc(&self, collection: StoreItemPart) -> Result<u64, crate::Error> {
+    pub fn reindexc(
+        &self,
+        collection: StoreItemPart,
+        options: ReindexOptions,
+    ) -> Result<u64, crate::Error> {
         let _object_read_guard = self.object_store_pool.lock_read_access();
 
         let locked_object_store = (self.object_store_pool.acquire(true, collection, None))?
@@ -121,10 +130,20 @@ impl<'a> super::Executor<'a> {
 
         let sst_writers: ThreadLocal<RefCell<PerCollectionContext>> = ThreadLocal::new();
 
-        object_store
-            .bucket_prefixes()
-            .par_bridge()
-            .try_for_each(|bucket_prefix| {
+        let thread_pool = {
+            let mut pool_builder = rayon::ThreadPoolBuilder::new()
+                .thread_name(|thread_idx| format!("sonic-reindex-{thread_idx}"));
+
+            if let Some(parallelism) = options.parallelism {
+                pool_builder = pool_builder.num_threads(parallelism);
+            }
+
+            pool_builder.build()
+        }
+        .context("Failed creating thread pool")?;
+
+        thread_pool.install(|| {
+            (object_store.bucket_prefixes().par_bridge()).try_for_each(|bucket_prefix| {
                 let ctx_cell = sst_writers.get_or(|| {
                     let mut sst_writer = {
                         let kv_conf = &self.app_conf.store.kv.database;
@@ -179,7 +198,8 @@ impl<'a> super::Executor<'a> {
                 bucket_count.fetch_add(1, atomic::Ordering::Relaxed);
 
                 Result::<(), crate::Error>::Ok(())
-            })?;
+            })
+        })?;
 
         // Rayon is done, and nothing borrows `writers` anymore, so consume it.
         for sst_writer in sst_writers {

@@ -8,9 +8,6 @@
 use hashbrown::HashMap;
 use rand::RngExt;
 use rand::distr::Alphanumeric;
-use sonic::lexer::preprocessor::Preprocessor;
-use sonic::lexer::to_rework::TokenLexerMode;
-use sonic::store::StoreItemBuilder;
 use std::fmt;
 use std::path::Path;
 use std::str;
@@ -20,9 +17,14 @@ use std::sync::LazyLock;
 use std::vec::Vec;
 
 use sonic::Executor;
+#[cfg(feature = "experimental-api")]
+use sonic::executor::ReindexOptions;
 use sonic::executor::{
     ListMetaData, PushOptions, QueryGenericLang, QueryOptions, QuerySearchLimit, QuerySearchOffset,
 };
+use sonic::lexer::preprocessor::Preprocessor;
+use sonic::lexer::to_rework::TokenLexerMode;
+use sonic::store::StoreItemBuilder;
 
 use super::format::unescape;
 use super::statistics::ChannelStatistics;
@@ -850,7 +852,8 @@ impl ChannelCommandIngest {
         // tracing::trace!("Ingest push has text: {text}");
 
         // Define push parameters
-        let mut push_params = (None, PushOptions::default());
+        let mut push_params: (Option<QueryGenericLang>, PushOptions) =
+            (None, PushOptions::default());
 
         // Parse meta parts (meta comes after text; extract meta parts second)
         let mut last_meta_err = None;
@@ -1443,6 +1446,29 @@ impl ChannelCommandControl {
 
         let mut parts = rest.split_ascii_whitespace();
 
+        fn read_options(
+            parts: SplitAsciiWhitespace<'_>,
+        ) -> Result<ReindexOptions, ChannelCommandError> {
+            let mut options: ReindexOptions = ReindexOptions::default();
+
+            // Parse meta parts (meta comes after text; extract meta parts second)
+            let mut last_meta_err = None;
+
+            while let Some(meta_result) = ChannelCommandBase::parse_next_meta_parts(parts) {
+                if let Err(parse_err) =
+                    ChannelCommandControl::handle_reindex_meta(meta_result, &mut options)
+                {
+                    last_meta_err = Some(parse_err);
+                }
+            }
+
+            if let Some(err) = last_meta_err {
+                Err(err)
+            } else {
+                Ok(options)
+            }
+        }
+
         let res = if let Some(collection) = parts.next() {
             let collection = StoreItemBuilder::from_depth_1(collection)
                 .map_err(|error| ChannelCommandError::InvalidArgument(format!("{error:?}")))?;
@@ -1458,7 +1484,9 @@ impl ChannelCommandControl {
                     todo!()
                 }
             } else {
-                ctx.executor.reindexc(collection)
+                let options = read_options(parts)?;
+
+                ctx.executor.reindexc(collection, options)
             }
         } else {
             ctx.executor.reindex()
@@ -1475,6 +1503,36 @@ impl ChannelCommandControl {
 
     pub fn dispatch_help(rest: &str, _ctx: &ChannelHandle) -> ChannelResult {
         ChannelCommandBase::generic_dispatch_help(rest, &*MANUAL_MODE_CONTROL)
+    }
+
+    #[cfg(feature = "experimental-api")]
+    fn handle_reindex_meta(
+        meta_result: MetaPartsResult,
+        options: &mut ReindexOptions,
+    ) -> Result<(), ChannelCommandError> {
+        match meta_result {
+            Ok((meta_key, meta_value)) => {
+                tracing::trace!("handle push meta: {meta_key:?} = {meta_value:?}");
+
+                match meta_key {
+                    "PARALLELISM" => match meta_value.parse::<usize>() {
+                        Ok(n) => {
+                            options.parallelism = Some(n);
+                            Ok(())
+                        }
+                        Err(_error) => Err(ChannelCommandBase::make_error_invalid_meta_value(
+                            meta_key, meta_value,
+                        )),
+                    },
+                    _ => Err(ChannelCommandBase::make_error_invalid_meta_key(
+                        meta_key, meta_value,
+                    )),
+                }
+            }
+            Err(err) => Err(ChannelCommandBase::make_error_invalid_meta_key(
+                err.0, err.1,
+            )),
+        }
     }
 }
 

@@ -263,7 +263,7 @@ macro_rules! exec {
     ($executor:ident -> REINDEX $collection:tt) => {{
         $executor.log(format!("REINDEX {:?}", $collection));
         let c = crate::common::collection_ref!($collection);
-        $executor.reindexc(c).unwrap()
+        $executor.reindexc(c, Default::default()).unwrap()
     }};
 
     (internal_ fragment_txt None) => { "" };
