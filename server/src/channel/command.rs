@@ -1476,12 +1476,12 @@ impl ChannelCommandControl {
             if let Some(_bucket) = parts.next() {
                 if let Some(_object) = parts.next() {
                     if let Some(_fragment) = parts.next() {
-                        todo!();
+                        return Err(ChannelCommandError::Unsupported);
                     } else {
                         return Err(ChannelCommandError::InvalidFormat(FORMAT));
                     }
                 } else {
-                    todo!()
+                    return Err(ChannelCommandError::Unsupported);
                 }
             } else {
                 let options = read_options(parts)?;
@@ -1489,7 +1489,8 @@ impl ChannelCommandControl {
                 ctx.executor.reindexc(collection, options)
             }
         } else {
-            ctx.executor.reindex()
+            // ctx.executor.reindex()
+            return Err(ChannelCommandError::Unsupported);
         };
 
         match res {
