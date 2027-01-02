@@ -100,3 +100,14 @@ impl std::fmt::Display for Timestamp {
         )
     }
 }
+
+#[cfg(feature = "experimental-api")]
+#[derive(Debug, Clone, Copy)]
+pub struct Parallelism(pub usize);
+
+#[cfg(feature = "experimental-api")]
+impl std::fmt::Display for Parallelism {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "PARALLELISM({})", self.0)
+    }
+}

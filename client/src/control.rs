@@ -173,11 +173,28 @@ impl_fns!(
 
 // REINDEX
 
+pub trait ReindexOption: std::fmt::Display + Sync {}
+
+#[cfg(feature = "experimental-api")]
+impl ReindexOption for crate::options::Parallelism {}
+
 #[cfg(feature = "experimental-api")]
 impl_fns!(
     pub fn reindexc(&self, collection: impl AsRef<str>) -> std::io::Result<usize> {
+        self.reindexc_with_options(collection, &[])
+    }
+);
+
+impl_fns!(
+    #[doc = "Time complexity: O(1)."]
+    #[inline]
+    pub fn reindexc_with_options<'a>(
+        &self,
+        collection: impl AsRef<str>,
+        options: &[&'a dyn ReindexOption],
+    ) -> std::io::Result<usize> {
         self.inner.send(
-            make_command!("REINDEX {}", collection),
+            make_command!("REINDEX {}", collection; options: options),
             Discriminant::Result,
             |data| data.parse().map_err(io_error_invalid_data),
         )
